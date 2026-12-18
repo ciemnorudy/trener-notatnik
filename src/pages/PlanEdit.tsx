@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import type { PlanDay, PlanItem } from '../db'
-import { fmtDate } from '../logic'
+import { fmtDate, fmtNum, heaviest, loadKg, lowerBound, parseNum } from '../logic'
+import { parseReps } from '../contract'
 import { go, useToast } from '../ui'
 
 /** Niezapisane zmiany przeżywają przejście do innej zakładki (np. do biblioteki ćwiczeń). */
-const drafts = new Map<string, { name: string; days: PlanDay[] }>()
+const drafts = new Map<string, { name: string; days: PlanDay[]; description: string }>()
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const nextLabel = (days: PlanDay[]) => [...LETTERS].find((l) => !days.some((d) => d.name.trim().toUpperCase() === l)) ?? `${days.length + 1}`
@@ -21,6 +22,8 @@ export default function PlanEdit({ id }: { id: string }) {
   const names = useLiveQuery(() => data.exerciseNames(), [], [])
   const [name, setName] = useState('')
   const [days, setDays] = useState<PlanDay[] | null>(null)
+  const [description, setDescription] = useState('')
+  const [altAdd, setAltAdd] = useState('')
   const [reason, setReason] = useState('')
   const [adding, setAdding] = useState<Record<string, string>>({})
   const [open, setOpen] = useState<string | null>(null)
@@ -31,22 +34,35 @@ export default function PlanEdit({ id }: { id: string }) {
   useEffect(() => {
     if (plan === undefined || days !== null) return
     const d = drafts.get(id)
-    if (d) { setName(d.name); setDays(d.days); return }
+    if (d) { setName(d.name); setDays(d.days); setDescription(d.description); return }
     setName(plan?.name ?? '')
+    setDescription(plan?.description ?? '')
     setDays(plan ? structuredClone(plan.days) : [data.newDay('A'), data.newDay('B')])
   }, [plan, days, id])
 
   useEffect(() => {
     if (days === null) return
-    const clean = JSON.stringify(days) === JSON.stringify(plan?.days ?? null) && name === (plan?.name ?? '')
+    const clean = JSON.stringify(days) === JSON.stringify(plan?.days ?? null) && name === (plan?.name ?? '') && description === (plan?.description ?? '')
     if (clean) drafts.delete(id)
-    else drafts.set(id, { name, days })
-  }, [name, days, plan, id])
+    else drafts.set(id, { name, days, description })
+  }, [name, days, description, plan, id])
+
+  /** „Ciężar teraz” (F3.6) dla ćwiczeń planu: najcięższa seria z ostatniej sesji. */
+  const ids = (days ?? []).flatMap((d) => d.items.map((i) => i.exerciseId)).join('|')
+  const lastKg = useLiveQuery(async () => {
+    const out = new Map<string, number>()
+    for (const exId of new Set(ids.split('|').filter(Boolean))) {
+      const prev = await data.previousEntry(exId, Number.MAX_SAFE_INTEGER)
+      const kg = prev ? heaviest(prev.sets) : null
+      if (kg != null) out.set(exId, kg)
+    }
+    return out
+  }, [ids], new Map<string, number>())
 
   if (days === null || plan === undefined) return null
   if (!isNew && !plan) return <div className="panel empty">Nie ma takiego planu. <a href="#/plan">Wróć do planów</a></div>
 
-  const dirty = isNew || JSON.stringify(days) !== JSON.stringify(plan?.days) || name !== plan?.name
+  const dirty = isNew || JSON.stringify(days) !== JSON.stringify(plan?.days) || name !== plan?.name || description !== (plan?.description ?? '')
   const active = !!plan && current?.id === plan.id
   const exName = (exId: string) => exercises?.get(exId)?.name ?? exId
 
@@ -80,6 +96,15 @@ export default function PlanEdit({ id }: { id: string }) {
     setAdding({ ...adding, [days[di].id]: '' })
     if (!existed) toast({ text: `Nowe ćwiczenie „${ex.name}” jest w bibliotece. Sposób zapisu ustawisz w zakładce Ćwiczenia.` })
   }
+  const addAlt = async (di: number, ii: number) => {
+    const n = altAdd.trim()
+    if (!n) return
+    const ex = await data.ensureExercise(n)
+    const it = days[di].items[ii]
+    setAltAdd('')
+    if (ex.id === it.exerciseId || (it.alternatives ?? []).some((a) => a.exerciseId === ex.id)) return
+    updItem(di, ii, { alternatives: [...(it.alternatives ?? []), { exerciseId: ex.id, variant: null, note: null }] })
+  }
   const copyFrom = (key: string) => {
     const [pi, di] = key.split(':').map(Number)
     const src = others[pi]?.days[di]
@@ -97,7 +122,7 @@ export default function PlanEdit({ id }: { id: string }) {
     if (labels.some((l) => !l)) return setErr('Każdy trening potrzebuje nazwy, np. A, B albo „Push”.')
     if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) return setErr('Nazwy treningów w planie muszą się różnić.')
     const clean = days.map((d) => ({ ...d, name: d.name.trim() }))
-    const p = await data.savePlan(name, clean, reason.trim() || undefined, isNew ? null : id)
+    const p = await data.savePlan(name, clean, reason.trim() || undefined, isNew ? null : id, description)
     drafts.delete(id)
     setReason('')
     if (isNew) {
@@ -113,6 +138,7 @@ export default function PlanEdit({ id }: { id: string }) {
     drafts.delete(id)
     if (isNew) return go('/plan')
     setName(plan!.name)
+    setDescription(plan!.description ?? '')
     setDays(structuredClone(plan!.days))
     setErr(null)
   }
@@ -129,6 +155,10 @@ export default function PlanEdit({ id }: { id: string }) {
           {!dirty && active && <button className="btn small ghost" onClick={() => data.deactivatePlan(id)}>Wyłącz</button>}
         </div>
       )}
+      <label className="lbl" style={{ maxWidth: 720 }}><span>Opis i zasady planu<small> · np. kiedy dokładasz, kiedy wracasz do poprzedniego ciężaru</small></span>
+        <textarea className="field" rows={description ? 3 : 2} value={description} onChange={(e) => setDescription(e.target.value)}
+          placeholder="np. Dokładam, gdy wszystkie serie robocze dojdą do góry; po skoku zaczynam od dołu." />
+      </label>
       <p className="sub" style={{ margin: 0 }}>
         Treningi robisz po kolei: po {days[0]?.name || 'A'} aplikacja podpowie {days[1]?.name || 'następny'}. Serie, powtórzenia i obciążenie są opcjonalne —
         to opis planu widoczny na sali, nie podpowiedź.
@@ -150,7 +180,15 @@ export default function PlanEdit({ id }: { id: string }) {
             {d.items.map((it, ii) => {
               const key = `${d.id}:${ii}`
               const more = open === key
-              const extra = [it.load && `obc. ${it.load}`, it.variant, it.note].filter(Boolean).join(' · ')
+              const extra = [it.load && `obc. ${it.load}`, it.rir && `RIR ${it.rir}`,
+                it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText && `skok: ${it.stepText}`,
+                it.variant, it.note, it.alternatives?.length && `alt.: ${it.alternatives.map((a) => exName(a.exerciseId)).join(', ')}`].filter(Boolean).join(' · ')
+              const ex = exercises?.get(it.exerciseId)
+              const kgMode = (ex?.mode ?? 'weight') === 'weight' && !ex?.counterweight
+              const top = parseReps(it.reps).max
+              const nowKg = loadKg(it.load) ?? lastKg.get(it.exerciseId) ?? null
+              const lb = kgMode ? lowerBound(top, nowKg, it.stepKg ?? null) : null
+              const step = it.stepKg != null ? fmtNum(it.stepKg) : it.stepText ?? ''
               return (
                 <div key={key} className={`itemrow ${more ? 'open' : ''}`}>
                   <button className="exname" onClick={() => setOpen(more ? null : key)} aria-expanded={more}>
@@ -166,10 +204,42 @@ export default function PlanEdit({ id }: { id: string }) {
                     <div className="itemmore">
                       <label className="lbl">Obciążenie<input className="field" placeholder="np. 85 albo fiolet" value={it.load ?? ''}
                         onChange={(e) => updItem(di, ii, { load: e.target.value || null })} /></label>
+                      <label className="lbl">RIR<input className="field" placeholder="np. 1–2" value={it.rir ?? ''}
+                        onChange={(e) => updItem(di, ii, { rir: e.target.value || null })} /></label>
+                      <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder="kg albo opis, np. 2,5 / lżejsza guma" defaultValue={step}
+                        onBlur={(e) => {
+                          const t = e.target.value.trim(); const n = parseNum(t)
+                          updItem(di, ii, n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null })
+                        }} /></label>
+                      <div className="lbl wide">
+                        {nowKg != null && <span className="sub">Ciężar teraz: {fmtNum(nowKg)} kg{loadKg(it.load) != null ? ' (z planu)' : ' (ostatnia sesja)'}</span>}
+                        {lb != null && top != null && (
+                          <span className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
+                            <span>Dół wg arkusza: <b>{lb}</b> <small className="sub">(góra {top}, {fmtNum(nowKg)} kg, skok {fmtNum(it.stepKg)} kg)</small></span>
+                            {parseReps(it.reps).min !== lb && <button className="btn small" onClick={() => updItem(di, ii, { reps: `${lb}–${top}` })}>Wstaw {lb}–{top}</button>}
+                          </span>
+                        )}
+                        {kgMode && it.stepKg != null && top != null && lb == null && <span className="sub">Dół liczy się dla góry 3–12 i znanego ciężaru (obciążenie w planie albo ostatnia sesja).</span>}
+                      </div>
                       <label className="lbl">Wariant<input className="field" placeholder="np. Smith, z pasem" value={it.variant ?? ''}
                         onChange={(e) => updItem(di, ii, { variant: e.target.value || null })} /></label>
                       <label className="lbl wide">Notatka<input className="field" placeholder="np. pauza na dole, tempo 3-0-1" value={it.note ?? ''}
                         onChange={(e) => updItem(di, ii, { note: e.target.value || null })} /></label>
+                      <div className="lbl wide"><span>Alternatywy<small> · inne ćwiczenia na to miejsce, każde z własnym ciężarem</small></span>
+                        <div className="chips">
+                          {(it.alternatives ?? []).map((a, ai) => (
+                            <span key={a.exerciseId} className="chip">{exName(a.exerciseId)}{' '}
+                              <button className="linkbtn" aria-label={`Usuń alternatywę ${exName(a.exerciseId)}`}
+                                onClick={() => updItem(di, ii, { alternatives: (it.alternatives ?? []).filter((_, k) => k !== ai) })}>×</button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="row" style={{ gap: 8 }}>
+                          <input className="field" list="plan-exercises" placeholder="+ alternatywa, np. Podciąganie na maszynie" value={altAdd}
+                            onChange={(e) => setAltAdd(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addAlt(di, ii)} />
+                          <button className="btn small" onClick={() => addAlt(di, ii)} disabled={!altAdd.trim()}>Dodaj</button>
+                        </div>
+                      </div>
                       <div className="row wide" style={{ justifyContent: 'flex-start' }}>
                         <button className="btn small" onClick={() => moveItem(di, ii, -1)} disabled={ii === 0}>↑ wyżej</button>
                         <button className="btn small" onClick={() => moveItem(di, ii, 1)} disabled={ii === d.items.length - 1}>↓ niżej</button>

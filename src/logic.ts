@@ -271,3 +271,36 @@ export function pickMeasure(rows: { entry: Entry }[], mode: QuickMode | undefine
   const withKg = withSets.filter((r) => entryValue(r.entry.sets, 'e1rm') !== null)
   return withSets.length && withKg.length * 2 < withSets.length ? 'reps' : 'e1rm'
 }
+
+// ---------- recepta planu (kontrakt trener.program/2, Q4) ----------
+
+/**
+ * Dół przedziału z arkusza: ⌊(30 + góra) × ciężar / (ciężar + skok) − 30⌋ — Epley odwrotnie,
+ * czyli ile powtórzeń przy tym samym wysiłku po dołożeniu skoku. Tylko w edytorze planu, na prośbę.
+ * Null, gdy wzór nie jest wiarygodny (góra poza 3–12) albo brak danych.
+ */
+export function lowerBound(top: number | null, kg: number | null, step: number | null): number | null {
+  if (top == null || kg == null || step == null || top < 3 || top > 12 || kg <= 0 || step <= 0) return null
+  const v = Math.floor(((30 + top) * kg) / (kg + step) - 30 + 1e-9)
+  return v >= 1 ? v : null
+}
+
+/** Pierwsza liczba z pola „obciążenie” planu („85”, „62,5 kg”); kolor gumy → null. */
+export function loadKg(load: string | null | undefined): number | null {
+  const m = (load ?? '').replace(',', '.').match(/^\s*(\d+(?:\.\d+)?)\s*(kg)?\s*$/i)
+  return m ? Number(m[1]) : null
+}
+
+/** „Ciężar teraz” (F3.6): najcięższa seria z ostatniej sesji z kilogramami. */
+export function heaviest(sets: SetRow[]): number | null {
+  const kg = sets.filter((s) => s.kg != null && s.kg > 0 && s.flag !== 'suspect').map((s) => s.kg!)
+  return kg.length ? Math.max(...kg) : null
+}
+
+/** Linia recepty na sali: „3 × 6–12 · RIR 1–2 · 60 · skok 2,5 kg”. Tylko to, co zapisano w planie. */
+export function prescriptionLine(it: { sets?: number | null; reps?: string | null; load?: string | null; rir?: string | null; stepKg?: number | null; stepText?: string | null }, withLoad = true): string {
+  const head = `${it.sets ?? ''}${it.sets && it.reps ? ' × ' : ''}${it.reps ?? ''}`
+  const parts = [head, it.rir ? `RIR ${it.rir}` : '', withLoad ? it.load ?? '' : '',
+    it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText ? `skok: ${it.stepText}` : '']
+  return parts.filter(Boolean).join(' · ')
+}

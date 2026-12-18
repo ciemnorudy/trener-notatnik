@@ -37,7 +37,7 @@ create or replace view public.session_latest with (security_invoker = true) as
   from public.session_revisions
   order by user_id, id, rev desc;
 
--- ---------- programy: trener.program/1 ----------
+-- ---------- programy: trener.program/1 i /2 (iteracja 8) ----------
 create table if not exists public.program_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          text        not null,
@@ -47,13 +47,21 @@ create table if not exists public.program_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint program_doc_matches check (
-    doc ->> 'schema' = 'trener.program/1'
+    doc ->> 'schema' in ('trener.program/1', 'trener.program/2')
     and doc ->> 'id' = id
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists program_revisions_received on public.program_revisions (user_id, received_at);
+-- migracja /1 → /2 dla bazy założonej wcześniej (idempotentna)
+alter table public.program_revisions drop constraint if exists program_doc_matches;
+alter table public.program_revisions add constraint program_doc_matches check (
+  doc ->> 'schema' in ('trener.program/1', 'trener.program/2')
+  and doc ->> 'id' = id
+  and (doc ->> 'rev')::int = rev
+  and doc ->> 'user_id' = user_id::text
+);
 
 alter table public.program_revisions enable row level security;
 drop policy if exists "programy: odczyt własnych" on public.program_revisions;

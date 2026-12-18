@@ -59,6 +59,7 @@ export default function Plans() {
                   </div>
                   <a className="btn" href={`#/plan/${lineage(p)}`}>Edytuj</a>
                 </div>
+                {p.description && <p className="sub plandesc">{p.description}</p>}
                 <div className="daylist">
                   {p.days.map((d) => (
                     <span key={d.id}><b>{d.name}</b> · {exercisesN(d.items.length)}</span>

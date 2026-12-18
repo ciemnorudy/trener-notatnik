@@ -146,6 +146,7 @@ async function addVersion(prev: Plan | undefined, patch: Partial<Plan>, reason: 
     name: prev?.name ?? 'Mój plan',
     days: prev?.days ?? [],
     status: prev?.status ?? 'active',
+    description: prev?.description ?? '',
     ...patch,
     version: (prev?.version ?? 0) + 1,
     createdAt: ts,
@@ -164,12 +165,14 @@ async function addVersion(prev: Plan | undefined, patch: Partial<Plan>, reason: 
  * Zapis planu = nowa wersja; poprzednia zostaje w historii.
  * lineageId: undefined = aktywny plan, null = nowy plan (aktywny tylko, gdy żadnego aktywnego nie ma).
  */
-export async function savePlan(name: string, days: PlanDay[], reason?: string, lineageId?: string | null): Promise<Plan> {
+export async function savePlan(name: string, days: PlanDay[], reason?: string, lineageId?: string | null, description?: string): Promise<Plan> {
   return db.transaction('rw', db.plans, db.changes, async () => {
     const active = await currentPlan()
     const prev = lineageId === undefined ? active : lineageId === null ? undefined : await planById(lineageId)
     const status = prev?.status ?? (active ? 'archived' : 'active')
-    return addVersion(prev, { name: name.trim() || 'Mój plan', days, status }, reason)
+    const patch: Partial<Plan> = { name: name.trim() || 'Mój plan', days, status }
+    if (description !== undefined) patch.description = description.trim()
+    return addVersion(prev, patch, reason)
   })
 }
 
@@ -197,7 +200,7 @@ export async function duplicatePlan(lineageId: string, name: string): Promise<Pl
   return db.transaction('rw', db.plans, db.changes, async () => {
     const src = await planById(lineageId)
     if (!src) throw new Error('Nie ma takiego planu')
-    return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived' }, `kopia planu „${src.name}”`)
+    return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived', description: src.description ?? '' }, `kopia planu „${src.name}”`)
   })
 }
 
@@ -359,7 +362,7 @@ export async function swapExercise(entryId: string, name: string): Promise<Entry
   const from = e.swappedFrom ?? e.nameSnapshot ?? (await db.exercises.get(e.exerciseId))?.name ?? e.exerciseId
   const prev = await previousEntry(ex.id, e.sortKey)
   if (!hasData(e)) {
-    return updateEntry(entryId, { exerciseId: ex.id, nameSnapshot: ex.name, swappedFrom: from, variant: prev?.variant ?? null })
+    return updateEntry(entryId, { exerciseId: ex.id, nameSnapshot: ex.name, swappedFrom: from === ex.name ? null : from, variant: prev?.variant ?? null })
   }
   const s = await db.sessions.get(e.sessionId)
   if (!s) throw new Error('Brak sesji')

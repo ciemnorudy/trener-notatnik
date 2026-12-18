@@ -415,3 +415,24 @@ describe('synchronizacja faz', () => {
     expect(srv.phases.filter((r) => r.doc.id === a.id).map((r) => r.doc.status)).toEqual(['ongoing', 'done', 'deleted'])
   })
 })
+
+describe('synchronizacja recepty (trener.program/2)', () => {
+  it('RIR, skok, alternatywy i opis przechodzą na drugie urządzenie; ćwiczenie alternatywy powstaje', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const pull = await data.ensureExercise('Lat pull down')
+    const alt = await data.ensureExercise('Podciąganie na maszynie')
+    await data.savePlan('Redukcja', [{ ...data.newDay('A'), items: [
+      { exerciseId: pull.id, sets: 2, reps: '8–12', rir: '1–2', stepKg: 2.5, alternatives: [{ exerciseId: alt.id, variant: null, note: null }] },
+    ] }], undefined, null, 'Zasady bloku')
+    await syncNow(srv.remote('u1'))
+    expect(srv.programs.map((r) => r.doc.schema)).toEqual(['trener.program/2'])
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    const p = (await data.currentPlan())!
+    expect(p.description).toBe('Zasady bloku')
+    expect(p.days[0].items[0]).toMatchObject({ rir: '1–2', stepKg: 2.5, stepText: null, alternatives: [{ exerciseId: alt.id }] })
+    expect((await db.exercises.get(alt.id))?.name).toBe('Podciąganie na maszynie')
+  })
+})

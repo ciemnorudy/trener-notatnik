@@ -51,6 +51,14 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Recepta 2.0 (iteracja 8)
+- Edytor planu: przy pozycji RIR, skok (kg albo opis, np. „lżejsza guma”) i alternatywy (inne ćwiczenia na to miejsce,
+  każde z własnym ciężarem). Nad treningami pole „Opis i zasady planu”.
+- „Ciężar teraz” i dół przedziału wzorem z arkusza (`lowerBound` w `src/logic.ts`) liczone **tylko w edytorze planu**, na kliknięcie
+  „Wstaw”; zapisuje się to, co zostaje w polu. Na sali: linia „plan: 3 × 6–8 · RIR 2 · skok 5 kg” i alternatywy jako przyciski zamiany.
+- Kontrakt `trener.program/2` (`../docs/kontrakt-planu-2.md`): aplikacja czyta v1 i v2, zapisuje v2. Tabela `program_revisions`
+  musi przyjmować oba schematy — migracja w `supabase/schema.sql`, **przed publikacją**.
+
 ## Fazy i cele (iteracja 7)
 - **Ciało → Fazy** (`#/cialo/fazy`): faza = typ (masa, lean bulk, redukcja, utrzymanie, przerwa), status, daty, cel, kcal i makro,
   plan tempa, aktywność, opcjonalny plan treningowy. Panel „Teraz”: trwająca faza, wynik z pomiarów, następna faza, braki.

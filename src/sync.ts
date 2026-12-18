@@ -269,7 +269,7 @@ async function pullPrograms(remote: Remote, res: SyncResult) {
 }
 
 async function applyProgram(doc: ContractProgram) {
-  await ensureExercises(doc.days.flatMap((d) => d.exercises.map((x) => ({ id: x.exercise_id, name: x.name }))))
+  await ensureExercises(doc.days.flatMap((d) => d.exercises.flatMap((x) => [{ id: x.exercise_id, name: x.name }, ...(x.alternatives ?? []).map((a) => ({ id: a.exercise_id, name: a.name }))])))
   const all = await db.plans.toArray()
   const lineage = all.filter((p) => (p.lineageId ?? p.id) === doc.id).sort((a, b) => b.version - a.version)
   const days = fromContractDays(doc, (label) => lineage.flatMap((p) => p.days).find((d) => d.name === label)?.id ?? uid())
@@ -283,6 +283,7 @@ async function applyProgram(doc: ContractProgram) {
     createdAt: doc.updated_at,
     supersededAt: null,
     reason: doc.note ?? undefined,
+    description: doc.description ?? '',
     status: doc.status,
   }
   await db.transaction('rw', db.plans, async () => {

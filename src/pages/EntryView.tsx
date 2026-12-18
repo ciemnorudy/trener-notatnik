@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type ExerciseMode, type SetRow } from '../db'
-import { EVENTS, checkSet, doneSets, fmtNum, fmtSet, fmtSets, loadLabel, parseNum, parseQuick, sessionLabel } from '../logic'
+import { EVENTS, checkSet, doneSets, fmtNum, fmtSet, fmtSets, loadLabel, parseNum, parseQuick, prescriptionLine, sessionLabel } from '../logic'
 import { go, useWakeLock } from '../ui'
 
 interface Row { reps: string; kg: string; assist: string }
@@ -27,11 +27,20 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     const all = await db.entries.where('exerciseId').equals(entry.exerciseId).toArray()
     return [...new Set(all.map((e) => e.variant).filter((v): v is string => !!v))].sort()
   }, [entry?.exerciseId])
-  const planned = useLiveQuery(async () => {
-    if (!session?.planId) return null
+  /** Pozycja planu dla tego miejsca: wprost albo przez alternatywę (Q3) — wtedy bez obciążenia z planu. */
+  const slot = useLiveQuery(async () => {
+    if (!session?.planId || !entry) return null
     const plan = await db.plans.get(session.planId)
-    return plan?.days.find((d) => d.id === session.dayId)?.items.find((i) => i.exerciseId === entry?.exerciseId) ?? null
-  }, [session?.planId, entry?.exerciseId])
+    const items = plan?.days.find((d) => d.id === session.dayId)?.items ?? []
+    const main = items.find((i) => i.exerciseId === entry.exerciseId)
+    if (main) return { item: main, alt: false }
+    const via = items.find((i) => i.alternatives?.some((a) => a.exerciseId === entry.exerciseId))
+    return via ? { item: via, alt: true } : null
+  }, [session?.planId, session?.dayId, entry?.exerciseId])
+  const planned = slot?.item ?? null
+  const altNote = slot?.alt ? planned?.alternatives?.find((a) => a.exerciseId === entry?.exerciseId)?.note ?? null : null
+  const swapOptions = planned ? [planned.exerciseId, ...(planned.alternatives ?? []).map((a) => a.exerciseId)].filter((x) => x !== entry?.exerciseId) : []
+  const allNames = useLiveQuery(() => data.exerciseMap(), [])
 
   const [rows, setRows] = useState<Row[] | null>(null)
   const [dismissed, setDismissed] = useState<Set<number>>(new Set())
@@ -117,13 +126,11 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
       {entry.swappedFrom && <div className="sub">zamiast: {entry.swappedFrom}</div>}
       <div className="prev">
         {prev ? `poprzednio (${prevSession ? sessionLabel(prevSession) : '—'}): ${fmtSets(prev.sets)}${prev.variant ? ` · ${prev.variant}` : ''}` : 'pierwszy raz'}
-        {planned && (planned.sets || planned.reps || planned.load)
-          ? ` · plan: ${planned.sets ?? ''}${planned.sets && planned.reps ? ' × ' : ''}${planned.reps ?? ''}${planned.load ? `${planned.sets || planned.reps ? ' · ' : ''}${planned.load}` : ''}`
-          : ''}
+        {planned && prescriptionLine(planned, !slot?.alt) ? ` · plan: ${prescriptionLine(planned, !slot?.alt)}` : ''}
         {' · '}<a href={`#/historia/c/${encodeURIComponent(entry.exerciseId)}`}>cała historia ›</a>
       </div>
-      {(planned?.note || exercise?.note) && (
-        <div className="exnote">{[planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>
+      {(planned?.note || altNote || exercise?.note) && (
+        <div className="exnote">{[slot?.alt ? altNote : planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>
       )}
 
       <div className="seg" style={{ alignSelf: 'flex-start' }}>
@@ -213,7 +220,13 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
         </div>
         <h3 style={{ margin: '6px 0 0' }}>Zamiana ćwiczenia</h3>
         {swapTo === null ? (
-          <button className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => setSwapTo('')}>zamień na inne…</button>
+          <div className="chips">
+            {swapOptions.map((x) => {
+              const n = allNames?.get(x)?.name ?? x
+              return <button key={x} className="chip" onClick={async () => { const now = await data.swapExercise(entry.id, n); if (now.id !== entry.id) go(`/s/${sessionId}/e/${now.id}`) }}>{n}</button>
+            })}
+            <button className="chip" onClick={() => setSwapTo('')}>{swapOptions.length ? 'inne…' : 'zamień na inne…'}</button>
+          </div>
         ) : (
           <div className="row" style={{ gap: 8 }}>
             <input className="field" autoFocus list="swap-exercises" placeholder="np. Bułgarski przysiad" value={swapTo}

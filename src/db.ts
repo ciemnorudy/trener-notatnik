@@ -26,6 +26,17 @@ export interface PlanItem {
   load?: string | null      // obciążenie z planu, tekstem: "85", "fiolet"
   variant?: string | null   // wariant domyślny z planu
   note?: string | null
+  rir?: string | null       // Q1: „1–2”
+  stepKg?: number | null    // Q2: skok w kg…
+  stepText?: string | null  // …albo opis progresji („lżejsza guma”)
+  alternatives?: PlanAlt[]  // Q3: inne ćwiczenia na to miejsce (↳)
+}
+
+/** Alternatywa pozycji planu: własne ćwiczenie, własny ciężar i historia. */
+export interface PlanAlt {
+  exerciseId: string
+  variant?: string | null
+  note?: string | null
 }
 
 export interface PlanDay {
@@ -47,6 +58,8 @@ export interface Plan {
   lineageId?: string
   /** Stan programu w tej wersji. Brak = aktywny (dane sprzed wielu planów). Aktywny jest jeden plan naraz. */
   status?: 'active' | 'archived'
+  /** Q5: opis i zasady planu (bloku), wolny tekst. */
+  description?: string
 }
 
 export interface Session {

@@ -53,7 +53,7 @@ export interface ContractSession {
 }
 
 export interface ContractProgram {
-  schema: 'trener.program/1'
+  schema: 'trener.program/1' | 'trener.program/2'   // zapis: /2; odczyt: oba (Q6)
   id: string
   user_id: string
   rev: number
@@ -63,6 +63,7 @@ export interface ContractProgram {
   active_from: string | null
   active_to: string | null
   note: string | null
+  description?: string | null      // /2: wymagane
   days: {
     order: number
     label: string
@@ -79,8 +80,12 @@ export interface ContractProgram {
         ladder: string[]
         load: string | null
         text: string | null
+        rir?: string | null
+        step_kg?: number | null
+        step_text?: string | null
       } | null
       note: string | null
+      alternatives?: { exercise_id: string | null; name: string; default_variant?: string | null; note?: string | null }[]   // /2: wymagane
     }[]
   }[]
 }
@@ -195,7 +200,7 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
       // Status w tej wersji (brak = aktywny: dane sprzed wielu planów)
       const archived = p.status === 'archived'
       out.push({
-        schema: 'trener.program/1',
+        schema: 'trener.program/2',
         id,
         user_id: who.userId,
         rev: i + 1,
@@ -205,22 +210,30 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
         active_from: first.createdAt.slice(0, 10),
         active_to: archived ? p.createdAt.slice(0, 10) : null,
         note: blank(p.reason),
+        description: blank(p.description),
         days: p.days.map((d, di) => ({
           order: di,
           label: d.name,
           name: null,
           exercises: d.items.map((it, ii) => {
             const r = parseReps(it.reps)
-            const has = it.sets != null || blank(it.reps) || blank(it.load)
+            const has = it.sets != null || blank(it.reps) || blank(it.load) || blank(it.rir) || it.stepKg != null || blank(it.stepText)
             return {
               order: ii,
               exercise_id: it.exerciseId,
               name: names.get(it.exerciseId)?.name ?? it.exerciseId,
               default_variant: blank(it.variant),
               prescription: has
-                ? { sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: blank(it.load), text: blank(it.reps) }
+                ? {
+                    sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: blank(it.load), text: blank(it.reps),
+                    rir: blank(it.rir), step_kg: it.stepKg ?? null, step_text: blank(it.stepText),
+                  }
                 : null,
               note: blank(it.note),
+              alternatives: (it.alternatives ?? []).map((a) => ({
+                exercise_id: a.exerciseId, name: names.get(a.exerciseId)?.name ?? a.exerciseId,
+                default_variant: blank(a.variant), note: blank(a.note),
+              })),
             }
           }),
         })),
@@ -313,6 +326,8 @@ export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string)
           return {
             exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps,
             load: p?.load ?? null, variant: it.default_variant ?? null, note: it.note ?? null,
+            rir: p?.rir ?? null, stepKg: p?.step_kg ?? null, stepText: p?.step_text ?? null,
+            alternatives: (it.alternatives ?? []).map((a) => ({ exerciseId: a.exercise_id ?? a.name, variant: a.default_variant ?? null, note: a.note ?? null })),
           }
         }),
     }))
