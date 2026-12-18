@@ -1,0 +1,137 @@
+import Dexie, { type Table } from 'dexie'
+
+/** Model danych notatnika. Wszystko z UUID i updatedAt — pod przyszłą synchronizację z bazą. */
+
+export interface Exercise {
+  id: string
+  name: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PlanItem {
+  exerciseId: string
+  sets?: number | null      // opis planu (nie podpowiedź na sali)
+  reps?: string | null      // np. "6–12"
+}
+
+export interface PlanDay {
+  id: string
+  name: string
+  items: PlanItem[]
+}
+
+/** Plan z wersjami: zmiana = nowy wiersz, poprzedni dostaje supersededAt. */
+export interface Plan {
+  id: string
+  name: string
+  version: number
+  days: PlanDay[]
+  createdAt: string
+  supersededAt: string | null
+  reason?: string
+  /** Stały identyfikator programu przez wszystkie wersje (kontrakt: program.id; version = rev). */
+  lineageId?: string
+}
+
+export interface Session {
+  id: string
+  planId: string | null
+  dayId: string | null
+  dayName: string
+  startedAt: string | null      // null = import bez znanej daty
+  endedAt: string | null
+  sortKey: number               // kolejność: sesje z aplikacji = timestamp ms, import = numer sesji
+  source: 'app' | 'import'
+  dateNote?: string             // np. „najpóźniej 08.10.2026” dla importu
+  /** Kontrakt K3: jak pewna jest data. Brak = wyliczane (app → exact). */
+  datePrecision?: 'exact' | 'day' | 'approx' | 'unknown'
+  /** Kontrakt K4: numer rewizji, +1 przy każdej zmianie sesji lub jej ćwiczeń. */
+  rev?: number
+  /** Notatka do całej sesji (K10), np. „Deload, po 3 tygodniach przerwy”. */
+  note?: string
+  updatedAt: string
+  deletedAt?: string | null
+}
+
+export type SetFlag = 'suspect' | 'confirmed' | null
+
+export interface SetRow {
+  reps: number | null
+  kg: number | null             // null = same powtórzenia (guma, masa ciała)
+  flag?: SetFlag
+  reason?: string               // dlaczego podejrzane
+  assist?: string | null        // K7: wspomaganie zamiast ciężaru, np. „czerwona guma”
+  side?: 'L' | 'R' | null       // K7: strona przy ćwiczeniu jednostronnym
+  durationS?: number | null     // K7: ćwiczenia na czas
+  note?: string | null          // K10: notatka do serii
+}
+
+/** Ćwiczenie w sesji: serie + furtka (wariant, zdarzenia, notatka). */
+export interface Entry {
+  id: string
+  sessionId: string
+  exerciseId: string
+  order: number
+  sortKey: number               // kopia z sesji (szybkie „poprzednio”)
+  variant: string | null
+  events: string[]
+  note: string
+  sets: SetRow[]
+  /** K5: nazwa ćwiczenia w chwili zapisu. */
+  nameSnapshot?: string
+  setup?: string | null
+  /** K11: zamiana ćwiczenia (pominięcie wynika ze zdarzenia „Skip” bez serii). */
+  swappedFrom?: string | null
+  /** K8: furtka — surowy zapis zamiast serii. */
+  mode?: 'sets' | 'text'
+  text?: string | null
+  updatedAt: string
+  deletedAt?: string | null
+}
+
+/** Historia zmian: każda poprawka zakończonej sesji, decyzja w skrzynce, zmiana planu. */
+export interface Change {
+  id?: number
+  at: string
+  entity: 'entry' | 'session' | 'plan'
+  entityId: string
+  before: unknown
+  after: unknown
+  device: 'telefon' | 'komputer'
+  reason?: string
+}
+
+export interface Setting {
+  key: string
+  value: unknown
+}
+
+export class TrenerDB extends Dexie {
+  exercises!: Table<Exercise, string>
+  plans!: Table<Plan, string>
+  sessions!: Table<Session, string>
+  entries!: Table<Entry, string>
+  changes!: Table<Change, number>
+  settings!: Table<Setting, string>
+
+  constructor(name = 'trener-notatnik') {
+    super(name)
+    this.version(1).stores({
+      exercises: 'id, name',
+      plans: 'id, createdAt',
+      sessions: 'id, sortKey',
+      entries: 'id, sessionId, exerciseId, [exerciseId+sortKey]',
+      changes: '++id, entityId, at',
+      settings: 'key',
+    })
+  }
+}
+
+export let db = new TrenerDB()
+
+/** Tylko testy: świeża baza. */
+export function useDatabase(name: string) {
+  db = new TrenerDB(name)
+  return db
+}

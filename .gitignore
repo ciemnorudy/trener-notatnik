@@ -1,0 +1,7 @@
+node_modules
+dist
+dev-dist
+tools/*.json
+*.local
+docs/
+tsconfig.tsbuildinfo

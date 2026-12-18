@@ -1,0 +1,230 @@
+import type { Entry, Exercise, Plan, Session, SetRow } from './db'
+
+/**
+ * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
+ * (trener.session/1, trener.program/1). Czyste funkcje, bez bazy.
+ * Model wewnętrzny aplikacji może się różnić; na zewnątrz wychodzi tylko to.
+ */
+
+export interface Identity {
+  userId: string
+  deviceId: string
+}
+
+export interface ContractSet {
+  order: number
+  reps: number | null
+  kg: number | null
+  assist?: string | null
+  side?: 'L' | 'R' | null
+  duration_s?: number | null
+  note?: string | null
+}
+
+export interface ContractExercise {
+  order: number
+  exercise_id: string | null
+  name: string
+  variant: string | null
+  setup: string | null
+  status: 'done' | 'skipped' | 'swapped'
+  swapped_from: string | null
+  mode: 'sets' | 'text'
+  sets: ContractSet[]
+  text: string | null
+  note: string | null
+}
+
+export interface ContractSession {
+  schema: 'trener.session/1'
+  id: string
+  user_id: string
+  rev: number
+  updated_at: string
+  device_id: string
+  source: 'app' | 'import_sheet' | 'import_csv'
+  started_at: string | null
+  ended_at: string | null
+  date_precision: 'exact' | 'day' | 'approx' | 'unknown'
+  plan: { program_id: string; program_name: string; day: string } | null
+  note: string | null
+  exercises: ContractExercise[]
+  import_ref: Record<string, unknown> | null
+}
+
+export interface ContractProgram {
+  schema: 'trener.program/1'
+  id: string
+  user_id: string
+  rev: number
+  updated_at: string
+  name: string
+  status: 'active' | 'archived'
+  active_from: string | null
+  active_to: string | null
+  note: string | null
+  days: {
+    order: number
+    label: string
+    name: string | null
+    exercises: {
+      order: number
+      exercise_id: string | null
+      name: string
+      default_variant: string | null
+      prescription: {
+        sets: number | null
+        reps_min: number | null
+        reps_max: number | null
+        ladder: string[]
+        load: string | null
+        text: string | null
+      } | null
+      note: string | null
+    }[]
+  }[]
+}
+
+export interface ContractExport {
+  format: 'trener.export/1'
+  exported_at: string
+  programs: ContractProgram[]
+  sessions: ContractSession[]
+}
+
+const blank = (t: string | null | undefined): string | null => (t && t.trim() ? t.trim() : null)
+
+/** K3: aplikacja = exact; import z datą = znany dzień (godzina umowna); import bez daty = unknown. */
+export function datePrecision(s: Session): ContractSession['date_precision'] {
+  if (s.datePrecision) return s.datePrecision
+  if (!s.startedAt) return 'unknown'
+  return s.source === 'app' ? 'exact' : 'day'
+}
+
+function toSet(s: SetRow, order: number): ContractSet {
+  const out: ContractSet = { order, reps: s.reps, kg: s.kg }
+  if (s.assist) out.assist = s.assist
+  if (s.side) out.side = s.side
+  if (s.durationS != null) out.duration_s = s.durationS
+  if (blank(s.note)) out.note = blank(s.note)
+  return out   // flagi jakości nie należą do kontraktu (K13)
+}
+
+/** Zdarzenia (chipy) nie mają pola w kontrakcie: trafiają do notatki jako tekst, nic nie ginie. */
+function entryNote(e: Entry): string | null {
+  const events = e.events.filter((ev) => ev !== 'Skip' && ev !== 'Zamiana')
+  const parts = [events.length ? `Zdarzenia: ${events.join(', ')}` : '', e.note.trim()].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
+
+export function toContractExercise(e: Entry, order: number, names: Map<string, Exercise>): ContractExercise {
+  const text = blank(e.text)
+  const mode: 'sets' | 'text' = e.mode === 'text' && text ? 'text' : 'sets'
+  // w trybie tekstowym serie są ukryte przed użytkownikiem, więc nie wychodzą na zewnątrz
+  const sets = mode === 'text' ? [] : e.sets.filter((s) => s.reps !== null || s.kg !== null || s.durationS != null).map(toSet)
+  const swapped = !!blank(e.swappedFrom)
+  const skipped = !swapped && !sets.length && mode === 'sets' && e.events.includes('Skip')
+  return {
+    order,
+    exercise_id: e.exerciseId || null,
+    name: e.nameSnapshot || names.get(e.exerciseId)?.name || e.exerciseId,
+    variant: blank(e.variant),
+    setup: blank(e.setup),
+    status: swapped ? 'swapped' : skipped ? 'skipped' : 'done',
+    swapped_from: swapped ? blank(e.swappedFrom) : null,
+    mode,
+    sets,
+    text,                                   // K9: surowy zapis zostaje także przy rozpoznanych seriach
+    note: entryNote(e),
+  }
+}
+
+export function toContractSession(
+  s: Session,
+  entries: Entry[],
+  names: Map<string, Exercise>,
+  plans: Map<string, Plan>,
+  who: Identity,
+): ContractSession {
+  const plan = s.planId ? plans.get(s.planId) : undefined
+  const live = entries.filter((e) => !e.deletedAt).sort((a, b) => a.order - b.order)
+  const importRef: Record<string, unknown> = {}
+  if (s.source !== 'app' && s.dateNote) importRef.date_note = s.dateNote
+  return {
+    schema: 'trener.session/1',
+    id: s.id,
+    user_id: who.userId,
+    rev: s.rev ?? 1,
+    updated_at: s.updatedAt,
+    device_id: s.source === 'app' ? who.deviceId : 'import',
+    source: s.source === 'app' ? 'app' : 'import_sheet',
+    started_at: s.startedAt,
+    ended_at: s.endedAt,
+    date_precision: datePrecision(s),
+    plan: plan || s.dayId
+      ? { program_id: plan ? (plan.lineageId ?? plan.id) : 'nieznany', program_name: plan?.name ?? '', day: s.dayName }
+      : null,
+    note: blank(s.note),
+    exercises: live.map((e, i) => toContractExercise(e, i, names)),
+    import_ref: Object.keys(importRef).length ? importRef : null,
+  }
+}
+
+/** „6–12” → 6, 12 · „8” → 8, 8 · inne → null (tekst zostaje w `text`). */
+export function parseReps(reps: string | null | undefined): { min: number | null; max: number | null } {
+  const t = (reps ?? '').trim()
+  const range = t.match(/^(\d+)\s*[–—-]\s*(\d+)$/)
+  if (range) return { min: Number(range[1]), max: Number(range[2]) }
+  if (/^\d+$/.test(t)) return { min: Number(t), max: Number(t) }
+  return { min: null, max: null }
+}
+
+/** Wersje planu = rewizje jednego programu (P1). Status programu: aktywny, dopóki ma bieżącą wersję. */
+export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, who: Identity): ContractProgram[] {
+  const lineages = new Map<string, Plan[]>()
+  for (const p of plans) {
+    const key = p.lineageId ?? p.id
+    lineages.set(key, [...(lineages.get(key) ?? []), p])
+  }
+  const out: ContractProgram[] = []
+  for (const [id, versions] of lineages) {
+    versions.sort((a, b) => a.version - b.version)
+    const active = versions.some((v) => v.supersededAt === null)
+    const first = versions[0]
+    const last = versions[versions.length - 1]
+    versions.forEach((p, i) => {
+      out.push({
+        schema: 'trener.program/1',
+        id,
+        user_id: who.userId,
+        rev: i + 1,
+        updated_at: p.createdAt,
+        name: p.name,
+        status: active ? 'active' : 'archived',
+        active_from: first.createdAt.slice(0, 10),
+        active_to: active ? null : (last.supersededAt?.slice(0, 10) ?? null),
+        note: blank(p.reason),
+        days: p.days.map((d, di) => ({
+          order: di,
+          label: d.name,
+          name: null,
+          exercises: d.items.map((it, ii) => {
+            const r = parseReps(it.reps)
+            const has = it.sets != null || blank(it.reps)
+            return {
+              order: ii,
+              exercise_id: it.exerciseId,
+              name: names.get(it.exerciseId)?.name ?? it.exerciseId,
+              default_variant: null,
+              prescription: has
+                ? { sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: null, text: blank(it.reps) }
+                : null,
+              note: null,
+            }
+          }),
+        })),
+      })
+    })
+  }
+  return out
+}

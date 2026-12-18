@@ -1,0 +1,60 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import * as data from './data'
+import { useRoute, useTheme } from './ui'
+import Start from './pages/Start'
+import SessionView from './pages/SessionView'
+import EntryView from './pages/EntryView'
+import History from './pages/History'
+import PlanEditor from './pages/PlanEditor'
+import Inbox from './pages/Inbox'
+import Settings from './pages/Settings'
+
+const NAV = [
+  { path: '', label: 'Trening', ico: '●' },
+  { path: 'historia', label: 'Historia', ico: '☰' },
+  { path: 'plan', label: 'Plan', ico: '✎' },
+  { path: 'uwaga', label: 'Uwaga', full: 'Wymaga uwagi', ico: '!' },
+  { path: 'ustawienia', label: 'Ustawienia', ico: '⚙' },
+]
+
+export default function App() {
+  useTheme()
+  const route = useRoute()
+  const inboxCount = useLiveQuery(async () => (await data.inbox()).length, [], 0)
+  const top = route[0] ?? ''
+  const section = top === 's' ? '' : top
+
+  let page
+  if (top === 's' && route[1] && route[2] === 'e' && route[3]) page = <EntryView sessionId={route[1]} entryId={route[3]} />
+  else if (top === 's' && route[1]) page = <SessionView id={route[1]} />
+  else if (top === 'historia') page = <History />
+  else if (top === 'plan') page = <PlanEditor />
+  else if (top === 'uwaga') page = <Inbox />
+  else if (top === 'ustawienia') page = <Settings />
+  else page = <Start />
+
+  return (
+    <div className="shell">
+      <nav className="side" aria-label="Nawigacja">
+        <div className="logo">Trener</div>
+        {NAV.map((n) => (
+          <a key={n.path} href={`#/${n.path}`} className={section === n.path ? 'on' : ''}>
+            {n.full ?? n.label}
+            {n.path === 'uwaga' && inboxCount > 0 && <span className="badge">{inboxCount}</span>}
+          </a>
+        ))}
+        <div className="foot">Dane na tym urządzeniu · eksport w Ustawieniach</div>
+      </nav>
+      <main>{page}</main>
+      <nav className="tabbar" aria-label="Nawigacja">
+        {NAV.map((n) => (
+          <a key={n.path} href={`#/${n.path}`} className={section === n.path ? 'on' : ''}>
+            <span className="ico" aria-hidden>{n.ico}</span>
+            {n.label}
+            {n.path === 'uwaga' && inboxCount > 0 && <span className="badge">{inboxCount}</span>}
+          </a>
+        ))}
+      </nav>
+    </div>
+  )
+}
