@@ -1,7 +1,7 @@
 import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
 import { applyChecks, doneSets, now, slug, uid } from './logic'
 import { suspects } from './metrics'
-import { toContractPrograms, toContractSession, type ContractExport, type Identity } from './contract'
+import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
 
 /** Operacje na danych. Jedyne miejsce zapisu do bazy. */
 
@@ -708,6 +708,61 @@ export async function identity(): Promise<Identity> {
 }
 
 /** Eksport w formacie wymiany (kontrakty trener.session/2 i trener.program/2). Bez usuniętych. */
+/**
+ * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/2` — bieżąca wersja planu.
+ * Bez sesji, bez pomiarów, bez historii wersji.
+ */
+export async function planFile(lineageId: string): Promise<{ name: string; doc: ContractProgram }> {
+  const versions = (await db.plans.toArray()).filter((p) => (p.lineageId ?? p.id) === lineageId)
+  if (!versions.length) throw new Error('Nie ma takiego planu')
+  const docs = toContractPrograms(versions, await exerciseMap(), await identity())
+  const doc = docs[docs.length - 1]
+  return { name: doc.name, doc }
+}
+
+export interface PlanImport { plan: Plan; exercises: number; created: string[] }
+
+/**
+ * Wczytanie przekazanego planu jako NOWEGO planu (nigdy nadpisanie). Ćwiczenia dopasowane po nazwie lub aliasie
+ * w bibliotece; brakujące dopisane. Identyfikatory, status i daty z pliku są pomijane — liczy się treść.
+ */
+export async function importPlanFile(raw: unknown): Promise<PlanImport> {
+  const doc = raw as Partial<ContractProgram> & { format?: string }
+  if (doc?.format === 'trener.export/1') throw new Error('To kopia wszystkich danych, nie pojedynczy plan. Wczytasz ją w Ustawieniach.')
+  if (doc?.schema !== 'trener.program/1' && doc?.schema !== 'trener.program/2') throw new Error('To nie jest plik planu.')
+  if (!Array.isArray(doc.days) || !doc.days.every((d) => Array.isArray(d?.exercises))) throw new Error('Plik planu jest uszkodzony: brak treningów.')
+  const names = new Set<string>()
+  for (const d of doc.days) for (const x of d.exercises) {
+    if (!x?.name?.trim()) throw new Error('Plik planu jest uszkodzony: ćwiczenie bez nazwy.')
+    names.add(x.name)
+    for (const a of x.alternatives ?? []) if (a?.name?.trim()) names.add(a.name)
+  }
+  const before = new Set((await db.exercises.toArray()).map((e) => e.id))
+  const ids = new Map<string, string>()
+  const created: string[] = []
+  for (const n of names) {
+    const ex = await ensureExercise(n)
+    ids.set(n, ex.id)
+    if (!before.has(ex.id) && !created.includes(ex.name)) created.push(ex.name)
+  }
+  const plain: ContractProgram = {
+    ...(doc as ContractProgram),
+    days: doc.days.map((d) => ({
+      ...d,
+      exercises: d.exercises.map((x) => ({
+        ...x, exercise_id: ids.get(x.name)!,
+        alternatives: (x.alternatives ?? []).filter((a) => a?.name?.trim()).map((a) => ({ ...a, exercise_id: ids.get(a.name)! })),
+      })),
+    })),
+  }
+  const days = fromContractDays(plain, () => uid())
+  const taken = new Set((await latestPlans()).map((p) => p.name.trim().toLowerCase()))
+  const base = (doc.name ?? '').trim() || 'Wczytany plan'
+  const name = taken.has(base.toLowerCase()) ? `${base} (wczytany)` : base
+  const plan = await savePlan(name, days, 'wczytany z pliku', null, doc.description ?? '')
+  return { plan, exercises: names.size, created }
+}
+
 export async function exportContract(): Promise<ContractExport> {
   const who = await identity()
   const names = await exerciseMap()

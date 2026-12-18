@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import type { Plan } from '../db'
-import { exercisesN, fmtDate } from '../logic'
-import { go, useToast } from '../ui'
+import { exercisesN, fmtDate, slug } from '../logic'
+import { download, go, useToast } from '../ui'
 
 export function PlanTabs({ on }: { on: 'plany' | 'cwiczenia' }) {
   return (
@@ -25,6 +25,33 @@ export default function Plans() {
     await data.activatePlan(lineage(p))
     toast({ text: `Aktywny plan: ${p.name}` })
   }
+  const send = async (p: Plan) => {
+    const { name, doc } = await data.planFile(lineage(p))
+    const fileName = `plan-${slug(name) || 'trening'}.json`
+    const text = JSON.stringify(doc, null, 1)
+    const file = new File([text], fileName, { type: 'application/json' })
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: `Plan: ${name}` }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+    }
+    download(fileName, text, 'application/json')
+  }
+  const load = async (f: File) => {
+    try {
+      const r = await data.importPlanFile(JSON.parse(await f.text()))
+      const extra = r.created.length ? ` Nowe w bibliotece: ${r.created.join(', ')}.` : ''
+      toast({ text: `Wczytano plan „${r.plan.name}” (${exercisesN(r.exercises)}).${extra}` })
+      go(`/plan/${lineage(r.plan)}`)
+    } catch (e) {
+      toast({ text: e instanceof SyntaxError ? 'To nie jest plik planu.' : (e as Error).message })
+    }
+  }
+  const loader = (
+    <label className="btn" style={{ alignSelf: 'flex-start' }}>
+      Wczytaj plan z pliku
+      <input type="file" accept="application/json,.json" hidden
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); e.target.value = '' }} />
+    </label>
+  )
   const duplicate = async (p: Plan) => {
     const c = await data.duplicatePlan(lineage(p), `${p.name} (kopia)`)
     go(`/plan/${lineage(c)}`)
@@ -40,6 +67,7 @@ export default function Plans() {
           <h2>Nie masz jeszcze planu</h2>
           <p>Plan to treningi (A, B, C…) robione po kolei. W każdym treningu są ćwiczenia z Twojej biblioteki.</p>
           <a className="btn primary" href="#/plan/nowy">Utwórz plan</a>
+          <p className="sub">Dostałeś plan od kogoś? {loader}</p>
         </div>
       ) : (
         <>
@@ -69,11 +97,19 @@ export default function Plans() {
                 <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
                   {!active && <button className="btn small primary" onClick={() => activate(p)}>Ustaw jako aktywny</button>}
                   <button className="btn small ghost" onClick={() => duplicate(p)}>Duplikuj</button>
+                  <button className="btn small ghost" onClick={() => send(p)} title="Plik z bieżącą wersją planu — bez Twoich treningów i pomiarów">Wyślij plik</button>
                 </div>
               </div>
             )
           })}
-          <a className="btn" style={{ alignSelf: 'flex-start' }} href="#/plan/nowy">+ Nowy plan</a>
+          <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+            <a className="btn" href="#/plan/nowy">+ Nowy plan</a>
+            {loader}
+          </div>
+          <p className="sub" style={{ margin: 0 }}>
+            „Wyślij plik” przekazuje sam plan (treningi, ćwiczenia, przedziały, zasady) — bez Twoich sesji i pomiarów.
+            Wczytany plan to nowy, nieaktywny plan; ćwiczenia łączą się z biblioteką po nazwie.
+          </p>
         </>
       )}
     </div>

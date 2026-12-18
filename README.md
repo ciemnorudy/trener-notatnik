@@ -51,6 +51,16 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Przekazanie planu (iteracja 11)
+- W Planie: **„Wyślij plik”** przy każdym planie — jeden dokument `trener.program/2` z bieżącą wersją
+  (treningi, ćwiczenia, recepta, alternatywy, zasady). Bez sesji, pomiarów i historii wersji. Na telefonie przez
+  systemowe „Udostępnij”, na komputerze jako pobrany plik.
+- **„Wczytaj plan z pliku”** tworzy nowy plan (nigdy nie nadpisuje istniejącego). Ćwiczenia łączą się z biblioteką
+  po nazwie lub aliasie, brakujące są dopisywane (komunikat mówi które). Plan jest nieaktywny, chyba że to pierwszy plan
+  na koncie; ta sama nazwa dostaje dopisek „(wczytany)”. Czyta też `trener.program/1`.
+- Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
+- Bez zmian kontraktów i bazy.
+
 ## Usuwanie sesji (iteracja 10)
 - **Usunięcie sesji idzie na wszystkie urządzenia**, cofnięcie usunięcia też. Kontrakt `trener.session/2`
   (`../docs/kontrakt-sesji-2.md`): pole `status` (`active` / `deleted`); usunięcie to nowa rewizja z pełną treścią sesji.
