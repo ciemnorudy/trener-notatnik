@@ -134,3 +134,12 @@ export function ordered(list: Phase[]): Phase[] {
 export function signed(v: number, unit: string): string {
   return `${v > 0 ? '+' : v < 0 ? '−' : '±'}${fmtNum(Math.abs(v))} ${unit}`
 }
+
+/** F2.2: kolejne ramy żywienia i tempa — tylko zapisy, w których coś z nich się zmieniło. */
+export interface FrameRow { at: string; kcal: number | null; protein: number | null; fat: number | null; carbs: number | null; paceTarget: number | null }
+export function nutritionTimeline(rows: FrameRow[]): FrameRow[] {
+  const key = (r: FrameRow) => JSON.stringify([r.kcal, r.protein, r.fat, r.carbs, r.paceTarget])
+  const out: FrameRow[] = []
+  for (const r of [...rows].sort((a, b) => a.at.localeCompare(b.at))) if (!out.length || key(out[out.length - 1]) !== key(r)) out.push(r)
+  return out
+}

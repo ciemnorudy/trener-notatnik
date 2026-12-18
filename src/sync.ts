@@ -49,6 +49,8 @@ export interface Remote {
   insertPhases(docs: ContractPhaseDoc[]): Promise<string[]>
   latestPhase(id: string): Promise<ContractPhaseDoc | null>
   pullPhases(since: string | null): Promise<Pulled<ContractPhaseDoc>[]>
+  /** F2.2: wszystkie rewizje jednej fazy (oś czasu ram). */
+  phaseRevisions(id: string): Promise<ContractPhaseDoc[]>
 }
 
 export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number; measurements: number; phases: number }

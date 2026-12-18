@@ -51,6 +51,15 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Ciało domknięte (iteracja 9)
+- **BMI i FFMI** w Ciele: wzrost to miara w katalogu (`wzrost`, cm), BMI/FFMI liczone w `src/metrics.ts` (`derived`), bez kategorii;
+  pod „Z czego policzone” widać, które pomiary weszły do wyniku.
+- **Podejrzane pomiary w „Wymaga uwagi”**: te same reguły co ostrzeżenie przy wpisie (`suspects`); „tak było” zapisuje się
+  na tym urządzeniu dla tej wartości — poprawiony pomiar wraca do sprawdzenia, jeśli dalej odstaje.
+- **Zmiany ram w fazie**: oś czasu kcal, makro i planu tempa w formularzu fazy — z rewizji na serwerze (wszystkie urządzenia),
+  bez konta lub sieci z historii tego urządzenia.
+- Bez zmian kontraktów i bazy.
+
 ## Recepta 2.0 (iteracja 8)
 - Edytor planu: przy pozycji RIR, skok (kg albo opis, np. „lżejsza guma”) i alternatywy (inne ćwiczenia na to miejsce,
   każde z własnym ciężarem). Nad treningami pole „Opis i zasady planu”.

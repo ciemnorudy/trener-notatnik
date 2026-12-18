@@ -104,6 +104,11 @@ export function supabaseRemote(): Remote | null {
         if (since) q = q.gt('received_at', since)
         return q
       }),
+    async phaseRevisions(id) {
+      const { data, error } = await sb.from('phase_revisions').select('doc').eq('id', id).order('rev')
+      if (error) throw toError(error)
+      return (data ?? []).map((r) => r.doc as ContractPhaseDoc)
+    },
     insertPhases: (docs: ContractPhaseDoc[]) => insertAll(sb, 'phase_revisions', docs, (d) => d.id),
     async latestPhase(id) {
       const { data, error } = await sb.from('phase_revisions').select('doc').eq('id', id).order('rev', { ascending: false }).limit(1)

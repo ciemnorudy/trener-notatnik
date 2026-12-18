@@ -1,5 +1,6 @@
 import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
 import { applyChecks, doneSets, now, slug, uid } from './logic'
+import { suspects } from './metrics'
 import { toContractPrograms, toContractSession, type ContractExport, type Identity } from './contract'
 
 /** Operacje na danych. Jedyne miejsce zapisu do bazy. */
@@ -511,6 +512,20 @@ export async function deleteMeasurement(id: string): Promise<void> {
   })
 }
 
+/** F4.3: podejrzane wartości pomiarów, bez tych potwierdzonych („tak było”). Potwierdzenie dotyczy tej wartości — poprawka wraca do kolejki. */
+export async function measurementInbox(): Promise<ReturnType<typeof suspects>> {
+  const ok = new Map((await db.settings.where('key').startsWith('ok:m:').toArray()).map((r) => [r.key, r.value]))
+  return suspects(await measurementsAsc()).filter((x) => ok.get(`ok:m:${x.m.id}:${x.metric}`) !== x.value).reverse()
+}
+
+export async function confirmMeasurement(id: string, metric: string, value: number): Promise<void> {
+  await db.transaction('rw', db.settings, db.changes, async () => {
+    await setSetting(`ok:m:${id}:${metric}`, value)
+    await db.changes.add({ at: now(), entity: 'measurement', entityId: id, before: { metric, value, flag: 'suspect' }, after: { metric, value, flag: 'confirmed' },
+      device: device(), reason: 'tak było naprawdę' })
+  })
+}
+
 // ---------- fazy (kontrakt trener.phase/1) ----------
 
 export type PhaseInput = Omit<Phase, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'rev'>
@@ -564,6 +579,17 @@ export async function savePhase(id: string | null, input: PhaseInput): Promise<P
     }
     return saved
   })
+}
+
+/** F2.2: ramy fazy w kolejnych zapisach z tego urządzenia (historia zmian). Pełna historia jest w rewizjach na serwerze. */
+export async function phaseLocalHistory(id: string): Promise<{ at: string; phase: Partial<Phase> }[]> {
+  const log = (await db.changes.where('entityId').equals(id).toArray()).filter((c) => c.entity === 'phase').sort((a, b) => a.at.localeCompare(b.at))
+  const out: { at: string; phase: Partial<Phase> }[] = []
+  for (const c of log) {
+    if (!out.length && c.before && typeof c.before === 'object' && 'kcal' in c.before) out.push({ at: '', phase: c.before as Partial<Phase> })
+    if (c.after && typeof c.after === 'object' && 'kcal' in c.after) out.push({ at: c.at, phase: c.after as Partial<Phase> })
+  }
+  return out
 }
 
 export async function deletePhase(id: string): Promise<void> {

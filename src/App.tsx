@@ -29,7 +29,7 @@ const NAV = [
 export default function App() {
   useTheme()
   const route = useRoute()
-  const inboxCount = useLiveQuery(async () => (await data.inbox()).length, [], 0)
+  const inboxCount = useLiveQuery(async () => (await data.inbox()).length + (await data.measurementInbox()).length, [], 0)
   const pending = useSyncEngine()
   const sync = useSyncState()
   const top = route[0] ?? ''

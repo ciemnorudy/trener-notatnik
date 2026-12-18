@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { checkSet, fmtNum, parseNum, sessionTitle } from '../logic'
+import { fmtDay, metricOf } from '../metrics'
 
 export default function Inbox() {
   const items = useLiveQuery(() => data.inbox(), [], [])
+  const body = useLiveQuery(() => data.measurementInbox(), [], [])
   const exercises = useLiveQuery(() => data.exerciseMap(), [])
   const prevs = useLiveQuery(async () => {
     const out = new Map<string, Awaited<ReturnType<typeof data.previousEntry>>>()
@@ -15,8 +17,24 @@ export default function Inbox() {
 
   return (
     <div className="stack" style={{ maxWidth: 680 }}>
-      <h1>Wymaga uwagi {items.length > 0 && <span className="badge">{items.length}</span>}</h1>
-      {!items.length && <div className="panel empty">Nic nie czeka. Tu trafiają wpisy, które zostawiłeś mimo sygnału „może literówka”.</div>}
+      <h1>Wymaga uwagi {items.length + body.length > 0 && <span className="badge">{items.length + body.length}</span>}</h1>
+      {!items.length && !body.length && <div className="panel empty">Nic nie czeka. Tu trafiają wpisy, które zostawiłeś mimo sygnału „może literówka”.</div>}
+      {body.map(({ m, metric, value, reason }) => {
+        const mt = metricOf({ metric, value, unit: '' })
+        return (
+          <div key={`${m.id}:${metric}`} className="panel stack">
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <b>{mt.label} · pomiar</b>
+              <a className="sub" href={`#/cialo/${m.id}`}>{fmtDay(m.date)}</a>
+            </div>
+            <div>{reason} Popraw albo potwierdź — zapisane zostaje tak, jak wpisano.</div>
+            <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+              <a className="btn small primary" href={`#/cialo/${m.id}`}>Popraw pomiar</a>
+              <button className="btn small" onClick={() => data.confirmMeasurement(m.id, metric, value)}>Tak było naprawdę</button>
+            </div>
+          </div>
+        )
+      })}
       {items.map(({ entry, session, idx }) => {
         const set = entry.sets[idx]
         const prev = prevs?.get(entry.id)

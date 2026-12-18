@@ -4,7 +4,7 @@ import * as data from '../data'
 import { db, type MeasureValue, type Measurement } from '../db'
 import { LineChart, type LinePoint } from '../chart'
 import { fmtNum, parseNum, plural } from '../logic'
-import { GROUPS, METRICS, PROTOCOL, checkValue, customId, fmtDay, metricOf, metricsIn, summary, today } from '../metrics'
+import { GROUPS, METRICS, PROTOCOL, checkValue, customId, derived, fmtDay, metricOf, metricsIn, summary, today } from '../metrics'
 import { go, useToast } from '../ui'
 import { BodyTabs } from './Phases'
 import { typeLabel, weeks } from '../phases'
@@ -39,6 +39,8 @@ export default function Body({ id }: { id?: string }) {
       {!list.length && (
         <div className="panel empty">Jeszcze nie ma pomiarów. Jeden pomiar to jeden dzień: waga, skład ciała, obwody — co masz.<br /><small className="sub">{PROTOCOL}</small></div>
       )}
+
+      {list.length > 0 && <Derived list={list} />}
 
       {sum.length > 0 && (
         <div className="sheet-wrap" style={{ maxWidth: 640 }}>
@@ -191,6 +193,26 @@ function MeasurementForm({ id, list }: { id: string | null; list: Measurement[] 
         <a className="btn ghost" href="#/cialo">Anuluj</a>
         {id && <button className="btn ghost danger" onClick={remove}>{sure ? 'Na pewno usunąć?' : 'Usuń pomiar'}</button>}
       </div>
+    </div>
+  )
+}
+
+/** F4.7: BMI i FFMI liczone z pomiarów (wzrost w katalogu miar). Same liczby, bez kategorii. */
+function Derived({ list }: { list: Measurement[] }) {
+  const d = derived(list)
+  const hasHeight = list.some((m) => m.values.some((v) => v.metric === 'wzrost'))
+  if (!d.length) {
+    return hasHeight ? null : <div className="sub">BMI i FFMI policzą się, gdy wpiszesz wzrost (raz wystarczy) — w pomiarze, w „Skład ciała”.</div>
+  }
+  return (
+    <div className="panel stack" style={{ gap: 4, maxWidth: 640 }}>
+      <div className="row" style={{ justifyContent: 'flex-start', gap: 24, flexWrap: 'wrap' }}>
+        {d.map((x) => <div key={x.id}><span className="sub">{x.label}</span><br /><b style={{ fontSize: 20 }}>{fmtNum(x.value)}</b></div>)}
+      </div>
+      <details><summary className="sub">Z czego policzone</summary>
+        {d.map((x) => <div key={x.id} className="sub">{x.label}: {x.from}</div>)}
+        <div className="sub">BMI = waga / wzrost². FFMI = masa beztłuszczowa / wzrost². Pomiar tkanki tłuszczowej z wagi BIA ma duży rozrzut.</div>
+      </details>
     </div>
   )
 }

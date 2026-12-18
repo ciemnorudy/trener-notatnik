@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Measurement, type Phase, type PhaseStatus, type PhaseType } from '../db'
 import { fmtNum, parseNum } from '../logic'
 import { fmtDay, today } from '../metrics'
 import {
-  CORRECTION, GUIDELINES, PHASE_TYPES, RESULT_METRICS, STATUSES, activityLine, block, macroLine, missing, ordered, result,
+  CORRECTION, GUIDELINES, nutritionTimeline, type FrameRow, PHASE_TYPES, RESULT_METRICS, STATUSES, activityLine, block, macroLine, missing, ordered, result,
   signed, statusLabel, typeLabel, weeks,
 } from '../phases'
 import { go, useToast } from '../ui'
+import { supabaseRemote } from '../remote'
+import { fromContractPhaseDoc } from '../contract'
 
 export function BodyTabs({ on }: { on: 'pomiary' | 'fazy' }) {
   return (
@@ -276,6 +278,7 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
       <label className="lbl"><span>Uwagi</span>
         <textarea className="field" value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      {cur && <FrameHistory phase={cur} />}
 
       {err && <div className="warnbox" role="alert">{err}</div>}
       <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
@@ -284,5 +287,50 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
         {id && <button className="btn ghost danger" onClick={remove}>{sure ? 'Na pewno usunąć?' : 'Usuń fazę'}</button>}
       </div>
     </div>
+  )
+}
+
+/** F2.2: oś czasu kcal, makro i planu tempa. Z serwera (wszystkie urządzenia), a bez konta lub sieci — z historii tego urządzenia. */
+function FrameHistory({ phase }: { phase: Phase }) {
+  const [rows, setRows] = useState<{ list: FrameRow[]; server: boolean } | null>(null)
+  useEffect(() => {
+    let live = true
+    const pick = (p: Partial<Phase>, at: string): FrameRow =>
+      ({ at, kcal: p.kcal ?? null, protein: p.protein ?? null, fat: p.fat ?? null, carbs: p.carbs ?? null, paceTarget: p.paceTarget ?? null })
+    ;(async () => {
+      const remote = supabaseRemote()
+      try {
+        if (remote && (await remote.userId())) {
+          const docs = await remote.phaseRevisions(phase.id)
+          if (docs.length) {
+            if (live) setRows({ list: nutritionTimeline(docs.map((d) => pick(fromContractPhaseDoc(d, undefined), d.updated_at))), server: true })
+            return
+          }
+        }
+      } catch { /* bez sieci — historia lokalna */ }
+      const local = await data.phaseLocalHistory(phase.id)
+      const list = local.length ? local.map((r) => pick(r.phase, r.at || phase.createdAt)) : [pick(phase, phase.createdAt)]
+      if (live) setRows({ list: nutritionTimeline(list), server: false })
+    })()
+    return () => { live = false }
+  }, [phase.id, phase.rev])
+  if (!rows || rows.list.length < 2) return null
+  const g = (v: number | null) => (v == null ? '–' : fmtNum(v))
+  return (
+    <details className="panel" open>
+      <summary>Zmiany ram w tej fazie ({rows.list.length - 1})</summary>
+      <div className="sheet-wrap">
+        <table className="sheet">
+          <thead><tr><th>Od</th><th>Kcal</th><th>B / T / W</th><th>Plan tempa</th></tr></thead>
+          <tbody>
+            {rows.list.map((r, i) => (
+              <tr key={i}><th>{fmtDay(r.at.slice(0, 10))}</th><td>{g(r.kcal)}</td><td>{g(r.protein)} / {g(r.fat)} / {g(r.carbs)}</td>
+                <td>{r.paceTarget == null ? '–' : signed(r.paceTarget, 'kg')}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!rows.server && <p className="sub">Historia z tego urządzenia. Po zalogowaniu widać zmiany ze wszystkich urządzeń.</p>}
+    </details>
   )
 }

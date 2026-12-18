@@ -92,6 +92,9 @@ class MemoryServer {
         }
         return conflicts
       },
+      async phaseRevisions(id) {
+        return srv.phases.filter((r) => r.user === user && r.doc.id === id).sort((a, b) => a.doc.rev - b.doc.rev).map((r) => structuredClone(r.doc))
+      },
       async latestPhase(id) {
         const all = srv.phases.filter((r) => r.user === user && r.doc.id === id).sort((a, b) => b.doc.rev - a.doc.rev)
         return all[0] ? structuredClone(all[0].doc) : null
@@ -434,5 +437,25 @@ describe('synchronizacja recepty (trener.program/2)', () => {
     expect(p.description).toBe('Zasady bloku')
     expect(p.days[0].items[0]).toMatchObject({ rir: '1–2', stepKg: 2.5, stepText: null, alternatives: [{ exerciseId: alt.id }] })
     expect((await db.exercises.get(alt.id))?.name).toBe('Podciąganie na maszynie')
+  })
+})
+
+describe('historia ram fazy z serwera (F2.2)', () => {
+  it('serwer oddaje wszystkie rewizje fazy, także z drugiego urządzenia', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const input: data.PhaseInput = {
+      type: 'cut', status: 'ongoing', start: '2026-11-03', end: null, goal: '', kcal: 2300, protein: null, fat: null, carbs: null,
+      paceTarget: null, steps: null, strengthPerWeek: null, cardioPerWeek: null, cardioMin: null, cardioIntensity: null, otherActivity: '', planId: null, note: '',
+    }
+    const p = await data.savePhase(null, input)
+    await syncNow(srv.remote('u1'))
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    await data.savePhase(p.id, { ...input, kcal: 2200 })
+    await syncNow(srv.remote('u1'))
+    const revs = await srv.remote('u1').phaseRevisions(p.id)
+    expect(revs.map((d) => [d.rev, d.nutrition.kcal])).toEqual([[1, 2300], [2, 2200]])
   })
 })
