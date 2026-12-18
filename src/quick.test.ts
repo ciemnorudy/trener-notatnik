@@ -75,7 +75,7 @@ describe('miara z danych', () => {
 import { seriesOf } from './chart'
 describe('warianty na wykresie', () => {
   it('pokazuje 4 ostatnio używane, starsze opisuje', () => {
-    const pts = ['a', 'b', 'c', 'd', 'e', 'f', 'e'].map((variant, x) => ({ x, value: 1, variant }) as never)
+    const pts = ['a', 'b', 'c', 'd', 'e', 'f', 'e'].map((series, x) => ({ x, value: 1, series }))
     expect(seriesOf(pts)).toEqual({ shown: ['c', 'd', 'e', 'f'], hidden: ['b', 'a'] })
   })
 })

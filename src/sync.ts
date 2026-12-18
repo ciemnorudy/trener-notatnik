@@ -1,7 +1,8 @@
 import { db, type Entry, type Exercise, type Plan, type Session } from './db'
 import {
-  fromContractDays, fromContractExerciseDoc, fromContractSession, toContractExerciseDoc, toContractPrograms, toContractSession,
-  type ContractExerciseDoc, type ContractProgram, type ContractSession,
+  fromContractDays, fromContractExerciseDoc, fromContractMeasurementDoc, fromContractSession, toContractExerciseDoc,
+  toContractMeasurementDoc, toContractPrograms, toContractSession,
+  type ContractExerciseDoc, type ContractMeasurementDoc, type ContractProgram, type ContractSession,
 } from './contract'
 import { exerciseMap, getSetting, identity, previousEntry, setSetting, device } from './data'
 import { applyChecks, now, uid } from './logic'
@@ -40,19 +41,25 @@ export interface Remote {
   latestExercise(id: string): Promise<ContractExerciseDoc | null>
   /** Najnowsza rewizja każdego ćwiczenia, received_at > since, rosnąco. */
   pullExercises(since: string | null): Promise<Pulled<ContractExerciseDoc>[]>
+  /** Pomiary (trener.measurement/1): jak ćwiczenia — zwraca id konfliktów. */
+  insertMeasurements(docs: ContractMeasurementDoc[]): Promise<string[]>
+  latestMeasurement(id: string): Promise<ContractMeasurementDoc | null>
+  pullMeasurements(since: string | null): Promise<Pulled<ContractMeasurementDoc>[]>
 }
 
-export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number }
+export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number; measurements: number }
 
 const K = {
   owner: 'sync:user',
   cursorS: 'sync:cursorS',
   cursorP: 'sync:cursorP',
   cursorE: 'sync:cursorE',
+  cursorM: 'sync:cursorM',
   last: 'sync:last',
   s: (id: string) => `sync:s:${id}`,
   p: (id: string) => `sync:p:${id}`,
   e: (id: string) => `sync:e:${id}`,
+  m: (id: string) => `sync:m:${id}`,
 }
 const OVERLAP_MS = 2 * 60 * 1000            // zakładka kursora: transakcje mogą kończyć się nie po kolei
 
@@ -71,10 +78,11 @@ export async function pendingCount(): Promise<number> {
   const done = (k: string) => map.get(k) ?? 0
   const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt && (s.rev ?? 1) > done(K.s(s.id))).length
   const exercises = (await db.exercises.toArray()).filter((e) => (e.rev ?? 1) > done(K.e(e.id))).length
+  const measurements = (await db.measurements.toArray()).filter((m) => (m.rev ?? 1) > done(K.m(m.id))).length
   const versions = new Map<string, number>()
   for (const p of await db.plans.toArray()) versions.set(p.lineageId ?? p.id, (versions.get(p.lineageId ?? p.id) ?? 0) + 1)
   const plans = [...versions].filter(([id, n]) => n > done(K.p(id))).length
-  return sessions + exercises + plans
+  return sessions + exercises + plans + measurements
 }
 
 export class AccountMismatch extends Error {}
@@ -90,11 +98,13 @@ export async function syncNow(remote: Remote): Promise<SyncResult> {
     await setSetting(K.owner, userId)
     await setSetting('userId', userId)                // tożsamość w dokumentach kontraktu
   }
-  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0, exercises: 0 }
+  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0, exercises: 0, measurements: 0 }
   await pushExercises(remote, res)
   await pushPrograms(remote, res)
   await pushSessions(remote, res)
+  await pushMeasurements(remote, res)
   await pullExercises(remote, res)
+  await pullMeasurements(remote, res)
   await pullPrograms(remote, res)
   await pullSessions(remote, res)
   await setSetting(K.last, now())
@@ -354,4 +364,56 @@ export async function forgetOwnerIfEmpty(): Promise<void> {
     await db.settings.where('key').startsWith('sync:').delete()
     await setSetting('userId', 'local')
   }
+}
+
+// ---------- pomiary (trener.measurement/1, M3–M4) ----------
+
+/** Jak ćwiczenia: wyższy rev wygrywa, serwer z wyższym rev wygrywa z urządzeniem; usunięcie to też rewizja. */
+async function pushMeasurements(remote: Remote, res: SyncResult) {
+  const who = await identity()
+  const todo: ContractMeasurementDoc[] = []
+  for (const m of await db.measurements.toArray()) if ((m.rev ?? 1) > (await synced(K.m(m.id)))) todo.push(toContractMeasurementDoc(m, who))
+  if (!todo.length) return
+  const conflicts = new Set(await remote.insertMeasurements(todo))
+  for (const doc of todo) {
+    let rev = doc.rev
+    if (conflicts.has(doc.id)) {
+      const server = await remote.latestMeasurement(doc.id)
+      if (server && same(server, doc)) {
+        rev = Math.max(server.rev, doc.rev)
+        await db.measurements.update(doc.id, { rev })
+      } else if (server && server.rev > doc.rev) {
+        await db.measurements.put(fromContractMeasurementDoc(server, await db.measurements.get(doc.id)))
+        await setSetting(K.m(doc.id), server.rev)
+        res.measurements++
+        continue
+      } else {
+        rev = (server?.rev ?? doc.rev) + 1
+        await remote.insertMeasurements([{ ...doc, rev }])
+        await db.measurements.update(doc.id, { rev })
+        await db.changes.add({ at: now(), entity: 'measurement', entityId: doc.id, before: { rev: doc.rev }, after: { rev },
+          device: device(), reason: 'konflikt synchronizacji: zachowano pomiar z tego urządzenia, wersja z innego jest w historii serwera' })
+        res.conflicts++
+      }
+    }
+    await setSetting(K.m(doc.id), rev)
+    res.measurements++
+  }
+}
+
+async function pullMeasurements(remote: Remote, res: SyncResult) {
+  const since = await getSetting<string | null>(K.cursorM, null)
+  const rows = await remote.pullMeasurements(since ? back(since) : null)
+  let cursor = since
+  for (const { doc, received_at } of rows) {
+    if (!cursor || received_at > cursor) cursor = received_at
+    const done = await synced(K.m(doc.id))
+    if (doc.rev <= done) continue
+    const local = await db.measurements.get(doc.id)
+    if (local && (local.rev ?? 1) > done) continue                  // lokalne niewysłane zmiany mają pierwszeństwo
+    await db.measurements.put(fromContractMeasurementDoc(doc, local))
+    await setSetting(K.m(doc.id), doc.rev)
+    res.measurements++
+  }
+  if (cursor) await setSetting(K.cursorM, cursor)
 }

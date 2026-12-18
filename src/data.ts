@@ -1,4 +1,4 @@
-import { db, type Change, type Entry, type Exercise, type ExerciseMode, type Plan, type PlanDay, type Session, type SetRow } from './db'
+import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Plan, type PlanDay, type Session, type SetRow } from './db'
 import { applyChecks, doneSets, now, slug, uid } from './logic'
 import { toContractPrograms, toContractSession, type ContractExport, type Identity } from './contract'
 
@@ -462,6 +462,52 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
   await db.settings.put({ key, value })
 }
 
+// ---------- pomiary ciała (kontrakt trener.measurement/1) ----------
+
+export interface MeasurementInput { date: string; values: MeasureValue[]; note: string }
+
+/** Pomiary od najstarszego (wykresy, pierwszy/ostatni). Bez usuniętych. */
+export async function measurementsAsc(): Promise<Measurement[]> {
+  return (await db.measurements.toArray()).filter((m) => !m.deletedAt)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
+}
+
+/** Nowy pomiar (id = null) albo poprawka: rev+1 i wpis w historii zmian. Nic nie jest nadpisywane bez śladu. */
+export async function saveMeasurement(id: string | null, input: MeasurementInput): Promise<Measurement> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(Date.parse(input.date))) throw new Error('Podaj datę pomiaru')
+  const values = input.values.filter((v) => Number.isFinite(v.value) && v.value > 0)
+    .map((v) => ({ metric: v.metric, value: v.value, unit: v.unit, ...(v.metric.startsWith('x_') ? { label: v.label ?? v.metric } : {}) }))
+  if (new Set(values.map((v) => v.metric)).size !== values.length) throw new Error('Ta sama miara wpisana dwa razy')
+  if (!values.length) throw new Error('Wpisz co najmniej jeden wynik')
+  const note = input.note.trim()
+  const ts = now()
+  return db.transaction('rw', db.measurements, db.changes, async () => {
+    if (!id) {
+      const m: Measurement = { id: uid(), date: input.date, values, note, createdAt: ts, updatedAt: ts, deletedAt: null, rev: 1 }
+      await db.measurements.add(m)
+      return m
+    }
+    const cur = await db.measurements.get(id)
+    if (!cur || cur.deletedAt) throw new Error('Nie ma takiego pomiaru')
+    const next: Measurement = { ...cur, date: input.date, values, note, updatedAt: ts, rev: (cur.rev ?? 1) + 1 }
+    await db.measurements.put(next)
+    await db.changes.add({ at: ts, entity: 'measurement', entityId: id, before: { date: cur.date, values: cur.values, note: cur.note },
+      after: { date: next.date, values: next.values, note: next.note }, device: device() })
+    return next
+  })
+}
+
+export async function deleteMeasurement(id: string): Promise<void> {
+  await db.transaction('rw', db.measurements, db.changes, async () => {
+    const cur = await db.measurements.get(id)
+    if (!cur || cur.deletedAt) return
+    const ts = now()
+    await db.measurements.put({ ...cur, deletedAt: ts, updatedAt: ts, rev: (cur.rev ?? 1) + 1 })
+    await db.changes.add({ at: ts, entity: 'measurement', entityId: id, before: { date: cur.date, values: cur.values, note: cur.note },
+      after: { deleted: true }, device: device() })
+  })
+}
+
 // ---------- eksport / import ----------
 
 export const FORMAT = 'trener-notatnik'
@@ -476,6 +522,7 @@ export interface Dump {
     sessions: Session[]
     entries: Entry[]
     changes: Change[]
+    measurements?: Measurement[]
   }
 }
 
@@ -490,17 +537,18 @@ export async function exportAll(): Promise<Dump> {
       sessions: await db.sessions.toArray(),
       entries: await db.entries.toArray(),
       changes: await db.changes.toArray(),
+      measurements: await db.measurements.toArray(),
     },
   }
 }
 
 /** Import scala po id (nowsze updatedAt wygrywa). Służy do przywracania kopii i do importu historii. */
-export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number }> {
+export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number; measurements: number }> {
   const dump = raw as Dump
   if (!dump || dump.format !== FORMAT || !dump.data) throw new Error('To nie jest plik eksportu notatnika.')
   const d = dump.data
-  const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0 }
-  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes], async () => {
+  const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0, measurements: 0 }
+  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.measurements], async () => {
     for (const ex of d.exercises ?? []) {
       const cur = await db.exercises.get(ex.id)
       if (!cur || cur.updatedAt < ex.updatedAt) { await db.exercises.put(ex); counts.exercises++ }
@@ -517,6 +565,10 @@ export async function importAll(raw: unknown): Promise<{ sessions: number; entri
     for (const e of d.entries ?? []) {
       const cur = await db.entries.get(e.id)
       if (!cur || cur.updatedAt < e.updatedAt) { await db.entries.put(e); counts.entries++ }
+    }
+    for (const m of d.measurements ?? []) {
+      const cur = await db.measurements.get(m.id)
+      if (!cur || cur.updatedAt < m.updatedAt) { await db.measurements.put(m); counts.measurements++ }
     }
     for (const c of d.changes ?? []) {
       const { id: _drop, ...rest } = c
@@ -587,7 +639,7 @@ export async function exportCsv(): Promise<string> {
 }
 
 export async function wipeAll(): Promise<void> {
-  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.settings], async () => {
-    await Promise.all([db.exercises.clear(), db.plans.clear(), db.sessions.clear(), db.entries.clear(), db.changes.clear(), db.settings.clear()])
+  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.settings, db.measurements], async () => {
+    await Promise.all([db.exercises.clear(), db.plans.clear(), db.sessions.clear(), db.entries.clear(), db.changes.clear(), db.settings.clear(), db.measurements.clear()])
   })
 }

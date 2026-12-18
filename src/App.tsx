@@ -6,6 +6,7 @@ import SessionView from './pages/SessionView'
 import EntryView from './pages/EntryView'
 import History from './pages/History'
 import ExerciseHistory from './pages/ExerciseHistory'
+import Body from './pages/Body'
 import Plans from './pages/Plans'
 import PlanEdit from './pages/PlanEdit'
 import Exercises from './pages/Exercises'
@@ -19,6 +20,7 @@ const NAV = [
   { path: '', label: 'Trening', ico: '●' },
   { path: 'historia', label: 'Historia', ico: '☰' },
   { path: 'plan', label: 'Plan', ico: '✎' },
+  { path: 'cialo', label: 'Ciało', ico: '◔' },
   { path: 'uwaga', label: 'Uwaga', full: 'Wymaga uwagi', ico: '!' },
   { path: 'ustawienia', label: 'Ustawienia', ico: '⚙' },
 ]
@@ -37,6 +39,7 @@ export default function App() {
   else if (top === 's' && route[1]) page = <SessionView id={route[1]} />
   else if (top === 'historia' && route[1] === 'c' && route[2]) page = <ExerciseHistory key={route[2]} id={decodeURIComponent(route[2])} />
   else if (top === 'historia') page = <History />
+  else if (top === 'cialo') page = <Body key={route[1] ?? ''} id={route[1]} />
   else if (top === 'plan' && route[1] === 'cwiczenia') page = <Exercises />
   else if (top === 'plan' && route[1]) page = <PlanEdit key={route[1]} id={route[1]} />
   else if (top === 'plan') page = <Plans />

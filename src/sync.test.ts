@@ -3,13 +3,14 @@ import { db, useDatabase } from './db'
 import * as data from './data'
 import { fmtSets } from './logic'
 import { AccountMismatch, pendingCount, syncNow, type Pulled, type Remote } from './sync'
-import type { ContractExerciseDoc, ContractProgram, ContractSession } from './contract'
+import type { ContractExerciseDoc, ContractMeasurementDoc, ContractProgram, ContractSession } from './contract'
 
 /** Serwer w pamięci zachowujący się jak tabele *_revisions: tylko dopisywanie, klucz (user, id, rev). */
 class MemoryServer {
   sessions: { user: string; doc: ContractSession; at: string }[] = []
   programs: { user: string; doc: ContractProgram; at: string }[] = []
   exercises: { user: string; doc: ContractExerciseDoc; at: string }[] = []
+  measurements: { user: string; doc: ContractMeasurementDoc; at: string }[] = []
   clock = 0
   tick() { return new Date(Date.UTC(2026, 11, 18, 12, 0, 0, ++this.clock * 1000)).toISOString() }
   remote(user: string | null): Remote {
@@ -59,6 +60,25 @@ class MemoryServer {
       async pullExercises(since) {
         const latest = new Map<string, (typeof srv.exercises)[number]>()
         for (const r of srv.exercises.filter((x) => x.user === user)) if (!latest.has(r.doc.id) || latest.get(r.doc.id)!.doc.rev < r.doc.rev) latest.set(r.doc.id, r)
+        return [...latest.values()].filter((r) => !since || r.at > since).sort((a, b) => a.at.localeCompare(b.at))
+          .map((r) => ({ doc: structuredClone(r.doc), received_at: r.at }))
+      },
+      async insertMeasurements(docs) {
+        const conflicts: string[] = []
+        for (const d of docs) {
+          if (d.user_id !== user) throw new Error('RLS: obcy user_id')
+          if (srv.measurements.some((r) => r.user === user && r.doc.id === d.id && r.doc.rev === d.rev)) conflicts.push(d.id)
+          else srv.measurements.push({ user: user!, doc: structuredClone(d), at: srv.tick() })
+        }
+        return conflicts
+      },
+      async latestMeasurement(id) {
+        const all = srv.measurements.filter((r) => r.user === user && r.doc.id === id).sort((a, b) => b.doc.rev - a.doc.rev)
+        return all[0] ? structuredClone(all[0].doc) : null
+      },
+      async pullMeasurements(since) {
+        const latest = new Map<string, (typeof srv.measurements)[number]>()
+        for (const r of srv.measurements.filter((x) => x.user === user)) if (!latest.has(r.doc.id) || latest.get(r.doc.id)!.doc.rev < r.doc.rev) latest.set(r.doc.id, r)
         return [...latest.values()].filter((r) => !since || r.at > since).sort((a, b) => a.at.localeCompare(b.at))
           .map((r) => ({ doc: structuredClone(r.doc), received_at: r.at }))
       },
@@ -304,5 +324,45 @@ describe('synchronizacja', () => {
     expect(await pendingCount()).toBe(0)
     await syncNow(srv.remote('u1'))
     expect((await db.sessions.get(s.id))!.deletedAt).toBeTruthy()
+  })
+})
+
+describe('synchronizacja pomiarów', () => {
+  it('pomiar z telefonu trafia na komputer; usunięcie na komputerze wraca na telefon', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const m = await data.saveMeasurement(null, { date: '2026-12-09', values: [{ metric: 'waga', value: 77.3, unit: 'kg' }], note: 'rano' })
+    expect(await pendingCount()).toBe(0)                    // bez konta nic nie czeka
+    await syncNow(srv.remote('u1'))
+    expect(await pendingCount()).toBe(0)
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    expect((await data.measurementsAsc()).map((x) => [x.date, x.values[0].value, x.note])).toEqual([['2026-12-09', 77.3, 'rano']])
+    await data.deleteMeasurement(m.id)
+    await syncNow(srv.remote('u1'))
+    dev.phone()
+    await syncNow(srv.remote('u1'))
+    expect(await data.measurementsAsc()).toEqual([])
+    expect(srv.measurements.map((r) => [r.doc.rev, r.doc.status])).toEqual([[1, 'active'], [2, 'deleted']])
+  })
+
+  it('poprawka na obu urządzeniach offline: wygrywa wysłana później, przegrana zostaje na serwerze', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const m = await data.saveMeasurement(null, { date: '2026-12-09', values: [{ metric: 'waga', value: 77.3, unit: 'kg' }], note: '' })
+    await syncNow(srv.remote('u1'))
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    await data.saveMeasurement(m.id, { date: '2026-12-09', values: [{ metric: 'waga', value: 77.5, unit: 'kg' }], note: '' })
+    dev.phone()
+    await data.saveMeasurement(m.id, { date: '2026-12-09', values: [{ metric: 'waga', value: 77.4, unit: 'kg' }], note: '' })
+    await syncNow(srv.remote('u1'))
+    dev.desk()
+    const r = await syncNow(srv.remote('u1'))
+    expect(r.conflicts).toBe(1)
+    expect((await data.measurementsAsc())[0].values[0].value).toBe(77.5)
+    expect(srv.measurements.map((x) => x.doc.values[0].value).sort()).toEqual([77.3, 77.4, 77.5])
   })
 })

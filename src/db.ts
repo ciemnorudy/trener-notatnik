@@ -109,12 +109,32 @@ export interface Entry {
 export interface Change {
   id?: number
   at: string
-  entity: 'entry' | 'session' | 'plan' | 'exercise'
+  entity: 'entry' | 'session' | 'plan' | 'exercise' | 'measurement'
   entityId: string
   before: unknown
   after: unknown
   device: 'telefon' | 'komputer'
   reason?: string
+}
+
+/** Jedna wartość pomiaru; jednostka (i nazwa miary własnej) w środku — kontrakt trener.measurement/1 (M2). */
+export interface MeasureValue {
+  metric: string
+  value: number
+  unit: string
+  label?: string | null
+}
+
+/** Jeden dzień pomiaru ciała (M1). */
+export interface Measurement {
+  id: string
+  date: string                  // RRRR-MM-DD
+  values: MeasureValue[]
+  note: string
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string | null     // M4: usunięcie synchronizowane jako status deleted
+  rev?: number
 }
 
 export interface Setting {
@@ -129,6 +149,7 @@ export class TrenerDB extends Dexie {
   entries!: Table<Entry, string>
   changes!: Table<Change, number>
   settings!: Table<Setting, string>
+  measurements!: Table<Measurement, string>
 
   constructor(name = 'trener-notatnik') {
     super(name)
@@ -140,6 +161,7 @@ export class TrenerDB extends Dexie {
       changes: '++id, entityId, at',
       settings: 'key',
     })
+    this.version(2).stores({ measurements: 'id, date' })     // iteracja 6: pomiary ciała
   }
 }
 

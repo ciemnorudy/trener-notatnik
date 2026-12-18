@@ -1,4 +1,4 @@
-import type { Entry, Exercise, Plan, PlanDay, Session, SetRow } from './db'
+import type { Entry, Exercise, Measurement, Plan, PlanDay, Session, SetRow } from './db'
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
@@ -366,6 +366,49 @@ export function fromContractExerciseDoc(doc: ContractExerciseDoc, local: Exercis
     note: doc.note,
     aliases: doc.aliases ?? [],
     archivedAt: doc.status === 'archived' ? (local?.archivedAt ?? doc.updated_at) : null,
+    rev: doc.rev,
+  }
+}
+
+// ---------- pomiary: trener.measurement/1 ----------
+
+export interface ContractMeasurementDoc {
+  schema: 'trener.measurement/1'
+  id: string
+  user_id: string
+  rev: number
+  updated_at: string
+  device_id: string
+  date: string
+  values: { metric: string; value: number; unit: string; label?: string | null }[]
+  note: string | null
+  status: 'active' | 'deleted'
+}
+
+export function toContractMeasurementDoc(m: Measurement, who: Identity): ContractMeasurementDoc {
+  return {
+    schema: 'trener.measurement/1',
+    id: m.id,
+    user_id: who.userId,
+    rev: m.rev ?? 1,
+    updated_at: m.updatedAt,
+    device_id: who.deviceId,
+    date: m.date,
+    values: m.values.map((v) => ({ metric: v.metric, value: v.value, unit: v.unit, ...(v.label ? { label: v.label } : {}) })),
+    note: blank(m.note),
+    status: m.deletedAt ? 'deleted' : 'active',
+  }
+}
+
+export function fromContractMeasurementDoc(doc: ContractMeasurementDoc, local: Measurement | undefined): Measurement {
+  return {
+    id: doc.id,
+    date: doc.date,
+    values: doc.values.map((v) => ({ metric: v.metric, value: v.value, unit: v.unit, ...(v.label ? { label: v.label } : {}) })),
+    note: doc.note ?? '',
+    createdAt: local?.createdAt ?? doc.updated_at,
+    updatedAt: doc.updated_at,
+    deletedAt: doc.status === 'deleted' ? (local?.deletedAt ?? doc.updated_at) : null,
     rev: doc.rev,
   }
 }

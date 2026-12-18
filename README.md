@@ -51,6 +51,13 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Pomiary ciała (iteracja 6)
+- Zakładka **Ciało** (`#/cialo`): pomiar = jeden dzień z dowolnym zestawem miar i uwagami; tabela pierwszy/ostatni/zmiana,
+  wykres na każdą miarę, lista pomiarów (poprawka = nowa rewizja, usunięcie zostawia ślad).
+- Katalog miar i sygnały literówek: `src/metrics.ts` (sygnał, nie blokada). Własne miary z prefiksem `x_` niosą nazwę i jednostkę.
+- Kontrakt `trener.measurement/1` (`../docs/kontrakt-pomiarow.md`), synchronizacja jak ćwiczenia; tabela `measurement_revisions`
+  w `supabase/schema.sql` — **przed publikacją** utwórz ją w bazie. Eksport/import kopii zawiera pomiary.
+
 ## Progres siły (iteracja 5)
 - Historia → **Wykresy**: mały wykres na każde ćwiczenie (kolejność z planu); w historii ćwiczenia duży wykres + wartość przy każdej sesji.
 - Miara (`src/logic.ts`): szacowany 1RM z najlepszej serii (Epley), suma powtórzeń dla masy ciała i gumy (także dla ćwiczenia
@@ -102,7 +109,7 @@ Bez tych zmiennych aplikacja buduje się normalnie i działa jak w iteracji 1 (s
 - `src/contract.ts` mapowanie na kontrakty (format wymiany) · `src/contract.test.ts` walidacja schematami z `../docs/contracts/`
 - `src/sync.ts` reguły synchronizacji (interfejs `Remote`, testy na serwerze w pamięci: `src/sync.test.ts`)
   · `src/remote.ts` Supabase · `src/syncEngine.ts` kiedy synchronizować + stan dla UI · `supabase/schema.sql`
-- `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń · `ExerciseHistory.tsx` historia jednego ćwiczenia · `src/chart.tsx` wykres progresu
+- `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń · `ExerciseHistory.tsx` historia jednego ćwiczenia · `src/chart.tsx` wykresy · `Body.tsx` + `src/metrics.ts` pomiary ciała
 - `src/pages/` ekrany · `tools/eksport_historii.py` import ze starego silnika
 - [docs/vision-board.html](docs/vision-board.html) — wizja ekranów i mapowanie na MVP
 
