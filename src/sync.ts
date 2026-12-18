@@ -84,7 +84,7 @@ export async function pendingCount(): Promise<number> {
   if (!(await getSetting<string | null>(K.owner, null))) return 0
   const map = new Map((await db.settings.where('key').startsWith('sync:').toArray()).map((r) => [r.key, r.value as number]))
   const done = (k: string) => map.get(k) ?? 0
-  const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt && (s.rev ?? 1) > done(K.s(s.id))).length
+  const sessions = (await db.sessions.toArray()).filter((s) => (s.rev ?? 1) > done(K.s(s.id))).length   // S1: usunięcie też się wysyła
   const exercises = (await db.exercises.toArray()).filter((e) => (e.rev ?? 1) > done(K.e(e.id))).length
   const measurements = (await db.measurements.toArray()).filter((m) => (m.rev ?? 1) > done(K.m(m.id))).length
   const phases = (await db.phases.toArray()).filter((p) => (p.rev ?? 1) > done(K.f(p.id))).length
@@ -189,7 +189,7 @@ async function pushSessions(remote: Remote, res: SyncResult) {
   const who = await identity()
   const names = await exerciseMap()
   const plans = new Map((await db.plans.toArray()).map((p) => [p.id, p]))
-  const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt)
+  const sessions = await db.sessions.toArray()                    // S1/S4: usunięte też (status deleted)
   const dirty: Session[] = []
   for (const s of sessions) if ((s.rev ?? 1) > (await synced(K.s(s.id)))) dirty.push(s)
   if (!dirty.length) return
@@ -316,7 +316,6 @@ async function pullSessions(remote: Remote, res: SyncResult) {
     const done = await synced(K.s(doc.id))
     if (doc.rev <= done) continue
     const local = await db.sessions.get(doc.id)
-    if (local?.deletedAt) continue                                  // usunięcie lokalne (poza kontraktem v1)
     if (local && (local.rev ?? 1) > done) continue                  // lokalne niewysłane zmiany mają pierwszeństwo
     await applySession(doc, local)
     await setSetting(K.s(doc.id), doc.rev)

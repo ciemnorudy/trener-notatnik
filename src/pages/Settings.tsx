@@ -75,7 +75,7 @@ export default function Settings() {
           <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button className="btn small primary" onClick={exportJson}>Eksport JSON</button>
             <button className="btn small" onClick={exportCsv}>CSV</button>
-            <button className="btn small" onClick={exportContract} title="Format wymiany: kontrakty trener.session/1 i trener.program/1">Format wymiany</button>
+            <button className="btn small" onClick={exportContract} title="Format wymiany: kontrakty trener.session/2 i trener.program/2">Format wymiany</button>
           </span>
         </div>
         <div className="set">

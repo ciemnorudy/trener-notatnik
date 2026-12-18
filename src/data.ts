@@ -243,7 +243,12 @@ export async function previousEntry(exerciseId: string, beforeSortKey: number): 
     .between([exerciseId, -Infinity], [exerciseId, beforeSortKey], true, false)
     .reverse()
     .toArray()
-  return list.find((e) => !e.deletedAt && doneSets(e.sets).length > 0)
+  for (const e of list) {
+    if (e.deletedAt || !doneSets(e.sets).length) continue
+    if ((await db.sessions.get(e.sessionId))?.deletedAt) continue     // usunięta sesja nie jest „poprzednio”
+    return e
+  }
+  return undefined
 }
 
 /** Cała historia jednego ćwiczenia, od najnowszej sesji (parytet z wierszem arkusza). */
@@ -702,7 +707,7 @@ export async function identity(): Promise<Identity> {
   return { userId: await getSetting('userId', 'local'), deviceId }
 }
 
-/** Eksport w formacie wymiany (kontrakty trener.session/1 i trener.program/1). Bez usuniętych. */
+/** Eksport w formacie wymiany (kontrakty trener.session/2 i trener.program/2). Bez usuniętych. */
 export async function exportContract(): Promise<ContractExport> {
   const who = await identity()
   const names = await exerciseMap()

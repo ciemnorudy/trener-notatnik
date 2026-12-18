@@ -15,13 +15,21 @@ create table if not exists public.session_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint session_doc_matches check (
-    doc ->> 'schema' = 'trener.session/1'
+    doc ->> 'schema' in ('trener.session/1', 'trener.session/2')
     and doc ->> 'id' = id::text
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists session_revisions_received on public.session_revisions (user_id, received_at);
+-- migracja /1 → /2 dla bazy założonej wcześniej (iteracja 10, idempotentna)
+alter table public.session_revisions drop constraint if exists session_doc_matches;
+alter table public.session_revisions add constraint session_doc_matches check (
+  doc ->> 'schema' in ('trener.session/1', 'trener.session/2')
+  and doc ->> 'id' = id::text
+  and (doc ->> 'rev')::int = rev
+  and doc ->> 'user_id' = user_id::text
+);
 
 alter table public.session_revisions enable row level security;
 drop policy if exists "sesje: odczyt własnych" on public.session_revisions;

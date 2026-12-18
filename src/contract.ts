@@ -2,7 +2,7 @@ import type { Entry, Exercise, Measurement, Phase, PhaseStatus, PhaseType, Plan,
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
- * (trener.session/1, trener.program/1). Czyste funkcje, bez bazy.
+ * (trener.session/2, trener.program/2; odczyt także /1). Czyste funkcje, bez bazy.
  * Model wewnętrzny aplikacji może się różnić; na zewnątrz wychodzi tylko to.
  */
 
@@ -36,12 +36,13 @@ export interface ContractExercise {
 }
 
 export interface ContractSession {
-  schema: 'trener.session/1'
+  schema: 'trener.session/1' | 'trener.session/2'   // zapis: /2; odczyt: oba (S6)
   id: string
   user_id: string
   rev: number
   updated_at: string
   device_id: string
+  status?: 'active' | 'deleted'                     // /2: wymagane; /1: brak = active
   source: 'app' | 'import_sheet' | 'import_csv'
   started_at: string | null
   ended_at: string | null
@@ -157,12 +158,13 @@ export function toContractSession(
   if (s.source !== 'app' && s.dateNote) importRef.date_note = s.dateNote
   if (s.source !== 'app') importRef.seq = s.sortKey               // kolejność historii bez dat
   return {
-    schema: 'trener.session/1',
+    schema: 'trener.session/2',
     id: s.id,
     user_id: who.userId,
     rev: s.rev ?? 1,
     updated_at: s.updatedAt,
     device_id: s.source === 'app' ? who.deviceId : 'import',
+    status: s.deletedAt ? 'deleted' : 'active',
     source: s.source === 'app' ? 'app' : 'import_sheet',
     started_at: s.startedAt,
     ended_at: s.endedAt,
@@ -277,6 +279,7 @@ export function fromContractSession(
     rev: doc.rev,
     note: doc.note ?? undefined,
     updatedAt: doc.updated_at,
+    deletedAt: doc.status === 'deleted' ? doc.updated_at : null,
   }
   const entries: Entry[] = doc.exercises.map((x) => {
     const { events, note } = splitNote(x.note)

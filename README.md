@@ -51,6 +51,14 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Usuwanie sesji (iteracja 10)
+- **Usunięcie sesji idzie na wszystkie urządzenia**, cofnięcie usunięcia też. Kontrakt `trener.session/2`
+  (`../docs/kontrakt-sesji-2.md`): pole `status` (`active` / `deleted`); usunięcie to nowa rewizja z pełną treścią sesji.
+- Konflikt jak przy każdej edycji (K4): późniejsza poprawka na innym urządzeniu przywraca sesję.
+- Sesje usunięte przed tą wersją wyjdą na serwer jako usunięte przy pierwszej synchronizacji.
+- Usunięta sesja nie jest „poprzednio” przy wpisie. Eksport („Format wymiany”) dalej tylko z aktywnymi sesjami.
+- Baza: `session_revisions` przyjmuje `trener.session/1` i `/2` (migracja w `supabase/schema.sql`).
+
 ## Ciało domknięte (iteracja 9)
 - **BMI i FFMI** w Ciele: wzrost to miara w katalogu (`wzrost`, cm), BMI/FFMI liczone w `src/metrics.ts` (`derived`), bez kategorii;
   pod „Z czego policzone” widać, które pomiary weszły do wyniku.
@@ -114,7 +122,6 @@ Serwer: Supabase (darmowy plan). Na serwer trafiają **wyłącznie dokumenty kon
   `private.invite_codes`); bez potwierdzania e-mailem (link z maila nie otwiera się w zainstalowanej aplikacji na iPhonie).
   Reset hasła: właściciel w panelu Supabase (Authentication → Users).
 - Urządzenie z danymi jednego konta nie wyśle ich na inne (trzeba się zalogować tamtym kontem albo usunąć dane).
-- **Usunięcie sesji nie jest synchronizowane** — kontrakt v1 go nie opisuje (do decyzji: nowa wersja kontraktu).
 
 Konfiguracja (jednorazowo, właściciel):
 1. Utwórz projekt na supabase.com → SQL Editor → wklej i uruchom `supabase/schema.sql`.

@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
 import Ajv2020Module from 'ajv/dist/2020'
 import addFormatsModule from 'ajv-formats'
-import { useDatabase } from './db'
+import { db, useDatabase } from './db'
 import * as data from './data'
-import { parseReps } from './contract'
+import { fromContractSession, parseReps, toContractSession } from './contract'
 
 /** Eksport aplikacji musi przechodzić walidację kontraktów z ../docs/contracts/ (źródło prawdy). */
 
@@ -141,5 +141,26 @@ describe('kontrakt', () => {
     expect(parseReps('6–12')).toEqual({ min: 6, max: 12 })
     expect(parseReps('8')).toEqual({ min: 8, max: 8 })
     expect(parseReps('do upadku')).toEqual({ min: null, max: null })
+  })
+})
+
+describe('kontrakt trener.session/2 (S1, S6)', () => {
+  it('status sesji: aktywna i usunięta przechodzą schemat v2; v1 bez statusu czyta się jako aktywna', async () => {
+    const plan = await planAB()
+    const s = await data.startSession(plan, plan.days[0].id)
+    const who = { userId: '00000000-0000-4000-8000-000000000001', deviceId: '00000000-0000-4000-8000-000000000002' }
+    const names = await data.exerciseMap()
+    const plans = new Map((await db.plans.toArray()).map((p) => [p.id, p]))
+    const live = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
+    expectValid(validSession, live)
+    expect([live.schema, live.status]).toEqual(['trener.session/2', 'active'])
+    await data.deleteSession(s.id)
+    const del = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
+    expectValid(validSession, del)
+    expect(del.status).toBe('deleted')
+    expect(fromContractSession(del, { planId: null, dayId: null }).session.deletedAt).toBe(del.updated_at)
+    const { status: _s, ...v1 } = { ...live, schema: 'trener.session/1' as const }
+    expect(fromContractSession(v1, { planId: null, dayId: null }).session.deletedAt).toBeNull()
+    for (const f of ['example-session.json', 'example-import.json']) expectValid(validSession, schema(f))
   })
 })
