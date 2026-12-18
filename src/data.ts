@@ -244,13 +244,23 @@ export async function previousEntry(exerciseId: string, beforeSortKey: number): 
 
 /** Cała historia jednego ćwiczenia, od najnowszej sesji (parytet z wierszem arkusza). */
 export async function exerciseHistory(exerciseId: string): Promise<{ entry: Entry; session: Session }[]> {
-  const entries = (await db.entries.where('exerciseId').equals(exerciseId).toArray()).filter((e) => !e.deletedAt)
+  return (await historiesByExercise(await db.entries.where('exerciseId').equals(exerciseId).toArray())).get(exerciseId) ?? []
+}
+
+/** Historie wszystkich ćwiczeń naraz (wykresy progresu); bez pustych, usuniętych i z usuniętych sesji. */
+export async function historiesByExercise(source?: Entry[]): Promise<Map<string, { entry: Entry; session: Session }[]>> {
+  const entries = (source ?? await db.entries.toArray()).filter((e) => !e.deletedAt)
   const sessions = new Map((await db.sessions.bulkGet([...new Set(entries.map((e) => e.sessionId))]))
     .filter((s): s is Session => !!s && !s.deletedAt).map((s) => [s.id, s]))
-  return entries
-    .filter((e) => sessions.has(e.sessionId) && (doneSets(e.sets).length > 0 || e.events.length > 0 || !!e.note.trim() || !!e.text?.trim()))
-    .map((entry) => ({ entry, session: sessions.get(entry.sessionId)! }))
-    .sort((a, b) => b.session.sortKey - a.session.sortKey)
+  const out = new Map<string, { entry: Entry; session: Session }[]>()
+  for (const entry of entries) {
+    const session = sessions.get(entry.sessionId)
+    if (!session) continue
+    if (!(doneSets(entry.sets).length > 0 || entry.events.length > 0 || !!entry.note.trim() || !!entry.text?.trim())) continue
+    out.set(entry.exerciseId, [...(out.get(entry.exerciseId) ?? []), { entry, session }])
+  }
+  for (const list of out.values()) list.sort((a, b) => b.session.sortKey - a.session.sortKey)
+  return out
 }
 
 export async function startSession(plan: Plan | undefined, dayId: string | null): Promise<Session> {

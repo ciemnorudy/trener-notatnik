@@ -210,3 +210,64 @@ export function loadLabel(mode: QuickMode, counterweight?: boolean): string {
   if (mode === 'bodyweight') return '+kg'
   return counterweight ? 'kg odc.' : 'kg'
 }
+
+// ---------- progres siły (parytet z „Progres (dane)” i „Wykresy”) ----------
+
+/** Szacowany 1RM wzorem Epleya: kg × (1 + powt./30). Szacunek do porównywania sesji, nie cel. */
+export function e1rm(reps: number, kg: number): number {
+  return kg * (1 + reps / 30)
+}
+
+/** e1rm — ciężar; reps — suma powtórzeń (masa ciała, guma); assistKg — najmniejsze odciążenie (mniej = mniej pomocy). */
+export type Measure = 'e1rm' | 'reps' | 'assistKg'
+
+export function measureFor(mode: QuickMode | undefined, counterweight?: boolean): Measure {
+  if ((mode ?? 'weight') !== 'weight') return 'reps'
+  return counterweight ? 'assistKg' : 'e1rm'
+}
+
+export const MEASURES: Record<Measure, { label: string; unit: string; help: string }> = {
+  e1rm: {
+    label: 'szac. 1RM', unit: 'kg',
+    help: 'Szacowany 1RM z najlepszej serii sesji (Epley: kg × (1 + powt./30)). Liczony, nie testowany — służy do porównania sesji między sobą; najdokładniejszy przy 3–10 powtórzeniach.',
+  },
+  reps: { label: 'suma powtórzeń', unit: 'powt.', help: 'Suma powtórzeń ze wszystkich serii sesji.' },
+  assistKg: { label: 'odciążenie', unit: 'kg', help: 'Najmniejsze odciążenie w sesji. Niżej na wykresie = mniej pomocy maszyny.' },
+}
+
+/** Wartość jednej sesji ćwiczenia w danej mierze; null, gdy nie ma z czego liczyć. */
+export function entryValue(sets: SetRow[], measure: Measure): number | null {
+  const done = doneSets(sets)
+  if (!done.length) return null
+  if (measure === 'reps') return done.reduce((n, s) => n + (s.reps ?? 0), 0)
+  const withKg = done.filter((s) => s.kg !== null && s.kg > 0)
+  if (!withKg.length) return null
+  if (measure === 'assistKg') return Math.min(...withKg.map((s) => s.kg!))
+  return Math.round(Math.max(...withKg.map((s) => e1rm(s.reps!, s.kg!))) * 10) / 10
+}
+
+export interface ProgressPoint { x: number; value: number; variant: string; entry: Entry; session: Session }
+
+/** Punkty wykresu od najstarszej sesji; x = kolejna sesja z tym ćwiczeniem (daty importu bywają nieznane). */
+export function progressPoints(rows: { entry: Entry; session: Session }[], measure: Measure): ProgressPoint[] {
+  const asc = [...rows].sort((a, b) => a.session.sortKey - b.session.sortKey)
+  const out: ProgressPoint[] = []
+  asc.forEach(({ entry, session }, x) => {
+    if (entry.mode === 'text') return
+    const value = entryValue(entry.sets, measure)
+    if (value !== null) out.push({ x, value, variant: entry.variant ?? 'podstawowy', entry, session })
+  })
+  return out
+}
+
+/**
+ * Miara dla historii ćwiczenia: z ustawień, ale gdy ćwiczenie „ciężarowe” prawie nie ma kilogramów
+ * (np. rolka zaimportowana bez trybu), liczymy sumę powtórzeń — inaczej wykres pokazywałby przypadkowe serie.
+ */
+export function pickMeasure(rows: { entry: Entry }[], mode: QuickMode | undefined, counterweight?: boolean): Measure {
+  const m = measureFor(mode, counterweight)
+  if (m !== 'e1rm') return m
+  const withSets = rows.filter((r) => r.entry.mode !== 'text' && doneSets(r.entry.sets).length)
+  const withKg = withSets.filter((r) => entryValue(r.entry.sets, 'e1rm') !== null)
+  return withSets.length && withKg.length * 2 < withSets.length ? 'reps' : 'e1rm'
+}

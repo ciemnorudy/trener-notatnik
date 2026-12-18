@@ -51,6 +51,13 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Progres siły (iteracja 5)
+- Historia → **Wykresy**: mały wykres na każde ćwiczenie (kolejność z planu); w historii ćwiczenia duży wykres + wartość przy każdej sesji.
+- Miara (`src/logic.ts`): szacowany 1RM z najlepszej serii (Epley), suma powtórzeń dla masy ciała i gumy (także dla ćwiczenia
+  „ciężarowego” prawie bez kg), najmniejsze odciążenie przy przełączniku odciążenia. Liczone na żądanie w historii — nie w trakcie sesji, bez ocen i rekordów.
+- Wykres (`src/chart.tsx`, SVG bez bibliotek): linia na wariant (4 ostatnio używane), oś od danych, szczegóły po najechaniu;
+  paleta zwalidowana na tle jasnym i ciemnym (zmienne `--s1…--s4` w `styles.css`).
+
 ## Dziennik jak arkusz (iteracja 4)
 Parytet z arkuszem treningowym (mapa funkcji w prywatnym folderze `../knowledge/`, poza gitem).
 - **Szybki wpis**: całe ćwiczenie jednym ciągiem („10×50, 8×60”, „5/5/5 × 60”, „3×5×100”, „10;50/7;60”, „8/8/6 czerwona”),
@@ -95,7 +102,7 @@ Bez tych zmiennych aplikacja buduje się normalnie i działa jak w iteracji 1 (s
 - `src/contract.ts` mapowanie na kontrakty (format wymiany) · `src/contract.test.ts` walidacja schematami z `../docs/contracts/`
 - `src/sync.ts` reguły synchronizacji (interfejs `Remote`, testy na serwerze w pamięci: `src/sync.test.ts`)
   · `src/remote.ts` Supabase · `src/syncEngine.ts` kiedy synchronizować + stan dla UI · `supabase/schema.sql`
-- `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń · `ExerciseHistory.tsx` historia jednego ćwiczenia
+- `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń · `ExerciseHistory.tsx` historia jednego ćwiczenia · `src/chart.tsx` wykres progresu
 - `src/pages/` ekrany · `tools/eksport_historii.py` import ze starego silnika
 - [docs/vision-board.html](docs/vision-board.html) — wizja ekranów i mapowanie na MVP
 

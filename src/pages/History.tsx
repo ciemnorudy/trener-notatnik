@@ -4,9 +4,11 @@ import * as data from '../data'
 import { db, type Entry, type Session } from '../db'
 import { doneSets, fmtDate, fmtSets, minutes, sessionLabel, exercisesN } from '../logic'
 import { go, useSetting } from '../ui'
+import { MEASURES, pickMeasure, progressPoints } from '../logic'
+import ProgressChart from '../chart'
 
 export default function History() {
-  const [view, setView] = useSetting<'lista' | 'arkusz'>('historyView', 'lista')
+  const [view, setView] = useSetting<'lista' | 'arkusz' | 'wykresy'>('historyView', 'lista')
   const sessions = useLiveQuery(() => data.sessionsDesc(), [], [])
   const entries = useLiveQuery(async () => (await db.entries.toArray()).filter((e) => !e.deletedAt), [], [])
   const exercises = useLiveQuery(() => data.exerciseMap(), [])
@@ -22,10 +24,12 @@ export default function History() {
         <div className="seg" role="tablist">
           <button className={view === 'lista' ? 'on' : ''} onClick={() => setView('lista')}>Lista</button>
           <button className={view === 'arkusz' ? 'on' : ''} onClick={() => setView('arkusz')}>Arkusz</button>
+          <button className={view === 'wykresy' ? 'on' : ''} onClick={() => setView('wykresy')}>Wykresy</button>
         </div>
       </div>
       {!sessions.length && <div className="panel empty">Jeszcze nie ma sesji. Pierwsza zacznie się na ekranie <a href="#/">Trening</a>.</div>}
-      {view === 'lista'
+      {view === 'wykresy' ? <Charts planOrder={plan?.days.flatMap((d) => d.items.map((it) => it.exerciseId)) ?? []} />
+        : view === 'lista'
         ? <List sessions={sessions} bySession={bySession} />
         : <Sheet sessions={sessions} bySession={bySession} names={exercises} dayOrder={plan?.days.map((d) => d.name) ?? []}
             planOrder={new Map(plan?.days.flatMap((d) => d.items.map((it, i) => [it.exerciseId, i] as const)) ?? [])} />}
@@ -116,6 +120,38 @@ function Sheet({ sessions, bySession, names, dayOrder, planOrder }: {
         </table>
       </div>
       <div className="sub">Kliknij nazwę, żeby zobaczyć całą historię ćwiczenia, a komórkę, żeby poprawić. Poprawka zakończonej sesji trafia do historii zmian.</div>
+    </div>
+  )
+}
+
+/** Siatka małych wykresów: każde ćwiczenie osobno (jak zakładka „Wykresy” w arkuszu), kolejność z planu. */
+function Charts({ planOrder }: { planOrder: string[] }) {
+  const all = useLiveQuery(async () => {
+    const [hist, ex] = await Promise.all([data.historiesByExercise(), data.exerciseMap()])
+    return { hist, ex }
+  }, [])
+  if (!all) return null
+  const rank = (id: string) => { const i = planOrder.indexOf(id); return i < 0 ? 999 : i }
+  const items = [...all.hist.entries()]
+    .map(([id, rows]) => {
+      const e = all.ex.get(id)
+      const measure = pickMeasure(rows, e?.mode, e?.counterweight)
+      return { id, name: e?.name ?? id, archived: !!e?.archivedAt, measure, points: progressPoints(rows, measure) }
+    })
+    .filter((x) => !x.archived && x.points.length >= 2)
+    .sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, 'pl'))
+  if (!items.length) return <div className="panel empty">Wykres pojawi się, gdy ćwiczenie będzie miało co najmniej 2 sesje.</div>
+  return (
+    <div className="stack">
+      <div className="charts">
+        {items.map((x) => (
+          <div key={x.id} className="panel stack" style={{ gap: 4 }}>
+            <h3><a href={`#/historia/c/${encodeURIComponent(x.id)}`}>{x.name}</a> <span className="sub">· {MEASURES[x.measure].label}, {MEASURES[x.measure].unit}</span></h3>
+            <ProgressChart points={x.points} measure={x.measure} compact />
+          </div>
+        ))}
+      </div>
+      <div className="sub">{MEASURES.e1rm.help} Przy ćwiczeniach bez ciężaru: suma powtórzeń. Kliknij nazwę, żeby zobaczyć sesje i dane pod wykresem.</div>
     </div>
   )
 }
