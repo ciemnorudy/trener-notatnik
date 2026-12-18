@@ -1,8 +1,8 @@
 import { db, type Entry, type Exercise, type Plan, type Session } from './db'
 import {
-  fromContractDays, fromContractExerciseDoc, fromContractMeasurementDoc, fromContractSession, toContractExerciseDoc,
-  toContractMeasurementDoc, toContractPrograms, toContractSession,
-  type ContractExerciseDoc, type ContractMeasurementDoc, type ContractProgram, type ContractSession,
+  fromContractDays, fromContractExerciseDoc, fromContractMeasurementDoc, fromContractPhaseDoc, fromContractSession, toContractExerciseDoc,
+  toContractMeasurementDoc, toContractPhaseDoc, toContractPrograms, toContractSession,
+  type ContractExerciseDoc, type ContractMeasurementDoc, type ContractPhaseDoc, type ContractProgram, type ContractSession,
 } from './contract'
 import { exerciseMap, getSetting, identity, previousEntry, setSetting, device } from './data'
 import { applyChecks, now, uid } from './logic'
@@ -45,9 +45,13 @@ export interface Remote {
   insertMeasurements(docs: ContractMeasurementDoc[]): Promise<string[]>
   latestMeasurement(id: string): Promise<ContractMeasurementDoc | null>
   pullMeasurements(since: string | null): Promise<Pulled<ContractMeasurementDoc>[]>
+  /** Fazy (trener.phase/1): jak pomiary. */
+  insertPhases(docs: ContractPhaseDoc[]): Promise<string[]>
+  latestPhase(id: string): Promise<ContractPhaseDoc | null>
+  pullPhases(since: string | null): Promise<Pulled<ContractPhaseDoc>[]>
 }
 
-export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number; measurements: number }
+export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number; measurements: number; phases: number }
 
 const K = {
   owner: 'sync:user',
@@ -55,11 +59,13 @@ const K = {
   cursorP: 'sync:cursorP',
   cursorE: 'sync:cursorE',
   cursorM: 'sync:cursorM',
+  cursorF: 'sync:cursorF',
   last: 'sync:last',
   s: (id: string) => `sync:s:${id}`,
   p: (id: string) => `sync:p:${id}`,
   e: (id: string) => `sync:e:${id}`,
   m: (id: string) => `sync:m:${id}`,
+  f: (id: string) => `sync:f:${id}`,
 }
 const OVERLAP_MS = 2 * 60 * 1000            // zakładka kursora: transakcje mogą kończyć się nie po kolei
 
@@ -79,10 +85,11 @@ export async function pendingCount(): Promise<number> {
   const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt && (s.rev ?? 1) > done(K.s(s.id))).length
   const exercises = (await db.exercises.toArray()).filter((e) => (e.rev ?? 1) > done(K.e(e.id))).length
   const measurements = (await db.measurements.toArray()).filter((m) => (m.rev ?? 1) > done(K.m(m.id))).length
+  const phases = (await db.phases.toArray()).filter((p) => (p.rev ?? 1) > done(K.f(p.id))).length
   const versions = new Map<string, number>()
   for (const p of await db.plans.toArray()) versions.set(p.lineageId ?? p.id, (versions.get(p.lineageId ?? p.id) ?? 0) + 1)
   const plans = [...versions].filter(([id, n]) => n > done(K.p(id))).length
-  return sessions + exercises + plans + measurements
+  return sessions + exercises + plans + measurements + phases
 }
 
 export class AccountMismatch extends Error {}
@@ -98,13 +105,15 @@ export async function syncNow(remote: Remote): Promise<SyncResult> {
     await setSetting(K.owner, userId)
     await setSetting('userId', userId)                // tożsamość w dokumentach kontraktu
   }
-  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0, exercises: 0, measurements: 0 }
+  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0, exercises: 0, measurements: 0, phases: 0 }
   await pushExercises(remote, res)
   await pushPrograms(remote, res)
   await pushSessions(remote, res)
   await pushMeasurements(remote, res)
+  await pushPhases(remote, res)
   await pullExercises(remote, res)
   await pullMeasurements(remote, res)
+  await pullPhases(remote, res)
   await pullPrograms(remote, res)
   await pullSessions(remote, res)
   await setSetting(K.last, now())
@@ -416,4 +425,56 @@ async function pullMeasurements(remote: Remote, res: SyncResult) {
     res.measurements++
   }
   if (cursor) await setSetting(K.cursorM, cursor)
+}
+
+// ---------- fazy (trener.phase/1, F6) ----------
+
+/** Jak pomiary. */
+async function pushPhases(remote: Remote, res: SyncResult) {
+  const who = await identity()
+  const todo: ContractPhaseDoc[] = []
+  for (const p of await db.phases.toArray()) if ((p.rev ?? 1) > (await synced(K.f(p.id)))) todo.push(toContractPhaseDoc(p, who))
+  if (!todo.length) return
+  const conflicts = new Set(await remote.insertPhases(todo))
+  for (const doc of todo) {
+    let rev = doc.rev
+    if (conflicts.has(doc.id)) {
+      const server = await remote.latestPhase(doc.id)
+      if (server && same(server, doc)) {
+        rev = Math.max(server.rev, doc.rev)
+        await db.phases.update(doc.id, { rev })
+      } else if (server && server.rev > doc.rev) {
+        await db.phases.put(fromContractPhaseDoc(server, await db.phases.get(doc.id)))
+        await setSetting(K.f(doc.id), server.rev)
+        res.phases++
+        continue
+      } else {
+        rev = (server?.rev ?? doc.rev) + 1
+        await remote.insertPhases([{ ...doc, rev }])
+        await db.phases.update(doc.id, { rev })
+        await db.changes.add({ at: now(), entity: 'phase', entityId: doc.id, before: { rev: doc.rev }, after: { rev },
+          device: device(), reason: 'konflikt synchronizacji: zachowano fazę z tego urządzenia, wersja z innego jest w historii serwera' })
+        res.conflicts++
+      }
+    }
+    await setSetting(K.f(doc.id), rev)
+    res.phases++
+  }
+}
+
+async function pullPhases(remote: Remote, res: SyncResult) {
+  const since = await getSetting<string | null>(K.cursorF, null)
+  const rows = await remote.pullPhases(since ? back(since) : null)
+  let cursor = since
+  for (const { doc, received_at } of rows) {
+    if (!cursor || received_at > cursor) cursor = received_at
+    const done = await synced(K.f(doc.id))
+    if (doc.rev <= done) continue
+    const local = await db.phases.get(doc.id)
+    if (local && (local.rev ?? 1) > done) continue                  // lokalne niewysłane zmiany mają pierwszeństwo
+    await db.phases.put(fromContractPhaseDoc(doc, local))
+    await setSetting(K.f(doc.id), doc.rev)
+    res.phases++
+  }
+  if (cursor) await setSetting(K.cursorF, cursor)
 }

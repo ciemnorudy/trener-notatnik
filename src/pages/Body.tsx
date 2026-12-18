@@ -6,11 +6,14 @@ import { LineChart, type LinePoint } from '../chart'
 import { fmtNum, parseNum, plural } from '../logic'
 import { GROUPS, METRICS, PROTOCOL, checkValue, customId, fmtDay, metricOf, metricsIn, summary, today } from '../metrics'
 import { go, useToast } from '../ui'
+import { BodyTabs } from './Phases'
+import { typeLabel, weeks } from '../phases'
 
 /** Pomiary ciała (parytet z zakładką „Pomiary”): wpis dnia pomiaru, pierwszy/ostatni/zmiana, wykres na miarę. Bez ocen. */
 export default function Body({ id }: { id?: string }) {
   const list = useLiveQuery(() => data.measurementsAsc(), [])
-  if (!list) return null
+  const phase = useLiveQuery(async () => (await data.phasesAll()).find((p) => p.status === 'ongoing') ?? null, [])
+  if (!list || phase === undefined) return null
   if (id) return <MeasurementForm key={id} id={id === 'nowy' ? null : id} list={list} />
 
   const sum = summary(list)
@@ -31,6 +34,8 @@ export default function Body({ id }: { id?: string }) {
         <h1 style={{ margin: 0 }}>Ciało</h1>
         <a className="btn primary" href="#/cialo/nowy">+ Pomiar</a>
       </div>
+      <BodyTabs on="pomiary" />
+      {phase && <div className="sub">Faza: <a href="#/cialo/fazy">{typeLabel(phase.type)}</a>{weeks(phase, today()) != null ? `, ${fmtNum(weeks(phase, today()))} tyg.` : ''}</div>}
       {!list.length && (
         <div className="panel empty">Jeszcze nie ma pomiarów. Jeden pomiar to jeden dzień: waga, skład ciała, obwody — co masz.<br /><small className="sub">{PROTOCOL}</small></div>
       )}

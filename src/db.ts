@@ -109,7 +109,7 @@ export interface Entry {
 export interface Change {
   id?: number
   at: string
-  entity: 'entry' | 'session' | 'plan' | 'exercise' | 'measurement'
+  entity: 'entry' | 'session' | 'plan' | 'exercise' | 'measurement' | 'phase'
   entityId: string
   before: unknown
   after: unknown
@@ -137,6 +137,36 @@ export interface Measurement {
   rev?: number
 }
 
+export type PhaseType = 'bulk' | 'lean_bulk' | 'cut' | 'maintenance' | 'break'
+export type PhaseStatus = 'planned' | 'ongoing' | 'done'
+
+/** Faza z ramami (kontrakt trener.phase/1). Wynik liczony z pomiarów, nie zapisywany (F1). */
+export interface Phase {
+  id: string
+  type: PhaseType
+  status: PhaseStatus
+  start: string | null          // RRRR-MM-DD
+  end: string | null
+  goal: string
+  kcal: number | null
+  protein: number | null        // g/dzień
+  fat: number | null
+  carbs: number | null
+  paceTarget: number | null     // kg/tydzień, ujemne = spadek
+  steps: number | null          // kroki/dzień
+  strengthPerWeek: number | null
+  cardioPerWeek: number | null
+  cardioMin: number | null      // minuty jednej sesji
+  cardioIntensity: 'moderate' | 'vigorous' | null
+  otherActivity: string
+  planId: string | null         // lineageId planu (F4)
+  note: string
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string | null
+  rev?: number
+}
+
 export interface Setting {
   key: string
   value: unknown
@@ -150,6 +180,7 @@ export class TrenerDB extends Dexie {
   changes!: Table<Change, number>
   settings!: Table<Setting, string>
   measurements!: Table<Measurement, string>
+  phases!: Table<Phase, string>
 
   constructor(name = 'trener-notatnik') {
     super(name)
@@ -162,6 +193,7 @@ export class TrenerDB extends Dexie {
       settings: 'key',
     })
     this.version(2).stores({ measurements: 'id, date' })     // iteracja 6: pomiary ciała
+    this.version(3).stores({ phases: 'id, start' })          // iteracja 7: fazy
   }
 }
 

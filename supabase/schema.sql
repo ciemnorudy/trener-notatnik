@@ -148,6 +148,41 @@ revoke all on public.measurement_revisions, public.measurement_latest from anon,
 grant select, insert on public.measurement_revisions to authenticated;
 grant select on public.measurement_latest to authenticated;
 
+-- ---------- fazy: trener.phase/1 (iteracja 7) ----------
+create table if not exists public.phase_revisions (
+  user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  id          text        not null,
+  rev         integer     not null check (rev >= 1),
+  device_id   text        not null,
+  doc         jsonb       not null,
+  received_at timestamptz not null default now(),
+  primary key (user_id, id, rev),
+  constraint phase_doc_matches check (
+    doc ->> 'schema' = 'trener.phase/1'
+    and doc ->> 'id' = id
+    and (doc ->> 'rev')::int = rev
+    and doc ->> 'user_id' = user_id::text
+  )
+);
+create index if not exists phase_revisions_received on public.phase_revisions (user_id, received_at);
+
+alter table public.phase_revisions enable row level security;
+drop policy if exists "fazy: odczyt własnych" on public.phase_revisions;
+create policy "fazy: odczyt własnych" on public.phase_revisions
+  for select to authenticated using (user_id = auth.uid());
+drop policy if exists "fazy: dopisywanie własnych" on public.phase_revisions;
+create policy "fazy: dopisywanie własnych" on public.phase_revisions
+  for insert to authenticated with check (user_id = auth.uid());
+
+create or replace view public.phase_latest with (security_invoker = true) as
+  select distinct on (user_id, id) user_id, id, rev, device_id, doc, received_at
+  from public.phase_revisions
+  order by user_id, id, rev desc;
+
+revoke all on public.phase_revisions, public.phase_latest from anon, authenticated;
+grant select, insert on public.phase_revisions to authenticated;
+grant select on public.phase_latest to authenticated;
+
 -- ---------- zakładanie kont: tylko z kodem zaproszenia ----------
 -- Rejestracja jest włączona (Authentication → Sign In / Providers), potwierdzanie e-mailem wyłączone.
 -- Aplikacja wysyła kod w metadanych (options.data.invite); bez ważnego kodu serwer odrzuca założenie konta.

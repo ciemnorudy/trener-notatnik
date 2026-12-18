@@ -1,4 +1,4 @@
-import type { Entry, Exercise, Measurement, Plan, PlanDay, Session, SetRow } from './db'
+import type { Entry, Exercise, Measurement, Phase, PhaseStatus, PhaseType, Plan, PlanDay, Session, SetRow } from './db'
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
@@ -409,6 +409,76 @@ export function fromContractMeasurementDoc(doc: ContractMeasurementDoc, local: M
     createdAt: local?.createdAt ?? doc.updated_at,
     updatedAt: doc.updated_at,
     deletedAt: doc.status === 'deleted' ? (local?.deletedAt ?? doc.updated_at) : null,
+    rev: doc.rev,
+  }
+}
+
+// ---------- fazy: trener.phase/1 ----------
+
+export interface ContractPhaseDoc {
+  schema: 'trener.phase/1'
+  id: string
+  user_id: string
+  rev: number
+  updated_at: string
+  device_id: string
+  type: PhaseType
+  status: PhaseStatus | 'deleted'
+  start: string | null
+  end: string | null
+  goal: string | null
+  nutrition: { kcal: number | null; protein_g: number | null; fat_g: number | null; carbs_g: number | null }
+  pace_target_kg_week: number | null
+  activity: {
+    steps_per_day: number | null; strength_per_week: number | null; cardio_per_week: number | null
+    cardio_min: number | null; cardio_intensity: 'moderate' | 'vigorous' | null; other: string | null
+  }
+  program_id: string | null
+  note: string | null
+}
+
+export function toContractPhaseDoc(p: Phase, who: Identity): ContractPhaseDoc {
+  return {
+    schema: 'trener.phase/1',
+    id: p.id,
+    user_id: who.userId,
+    rev: p.rev ?? 1,
+    updated_at: p.updatedAt,
+    device_id: who.deviceId,
+    type: p.type,
+    status: p.deletedAt ? 'deleted' : p.status,
+    start: p.start,
+    end: p.end,
+    goal: blank(p.goal),
+    nutrition: { kcal: p.kcal, protein_g: p.protein, fat_g: p.fat, carbs_g: p.carbs },
+    pace_target_kg_week: p.paceTarget,
+    activity: {
+      steps_per_day: p.steps, strength_per_week: p.strengthPerWeek, cardio_per_week: p.cardioPerWeek,
+      cardio_min: p.cardioMin, cardio_intensity: p.cardioIntensity, other: blank(p.otherActivity),
+    },
+    program_id: p.planId,
+    note: blank(p.note),
+  }
+}
+
+export function fromContractPhaseDoc(doc: ContractPhaseDoc, local: Phase | undefined): Phase {
+  const deleted = doc.status === 'deleted'
+  return {
+    id: doc.id,
+    type: doc.type,
+    status: doc.status === 'deleted' ? (local?.status ?? 'done') : doc.status,
+    start: doc.start,
+    end: doc.end,
+    goal: doc.goal ?? '',
+    kcal: doc.nutrition.kcal, protein: doc.nutrition.protein_g, fat: doc.nutrition.fat_g, carbs: doc.nutrition.carbs_g,
+    paceTarget: doc.pace_target_kg_week,
+    steps: doc.activity.steps_per_day, strengthPerWeek: doc.activity.strength_per_week, cardioPerWeek: doc.activity.cardio_per_week,
+    cardioMin: doc.activity.cardio_min, cardioIntensity: doc.activity.cardio_intensity, otherActivity: doc.activity.other ?? '',
+    planId: doc.program_id,
+    note: doc.note ?? '',
+    createdAt: local?.createdAt ?? doc.updated_at,
+    updatedAt: doc.updated_at,
+    deletedAt: deleted ? (local?.deletedAt ?? doc.updated_at) : null,
     rev: doc.rev,
   }
 }

@@ -51,6 +51,15 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Fazy i cele (iteracja 7)
+- **Ciało → Fazy** (`#/cialo/fazy`): faza = typ (masa, lean bulk, redukcja, utrzymanie, przerwa), status, daty, cel, kcal i makro,
+  plan tempa, aktywność, opcjonalny plan treningowy. Panel „Teraz”: trwająca faza, wynik z pomiarów, następna faza, braki.
+- Trwa jedna faza: rozpoczęcie nowej kończy poprzednią (ze śladem w historii). Plan przypięty do fazy aktywuje się tylko przyciskiem.
+- Wynik (waga, pas, % tłuszczu: start, teraz/koniec, zmiana, tempo) liczony w `src/phases.ts` z pomiarów, nie zapisywany.
+  Wytyczne startowe to ściąga do przeczytania — nic z nich nie jest liczone.
+- Kontrakt `trener.phase/1` (`../docs/kontrakt-faz.md`), synchronizacja jak pomiary; tabela `phase_revisions`
+  w `supabase/schema.sql` — **przed publikacją** utwórz ją w bazie.
+
 ## Pomiary ciała (iteracja 6)
 - Zakładka **Ciało** (`#/cialo`): pomiar = jeden dzień z dowolnym zestawem miar i uwagami; tabela pierwszy/ostatni/zmiana,
   wykres na każdą miarę, lista pomiarów (poprawka = nowa rewizja, usunięcie zostawia ślad).

@@ -3,7 +3,7 @@ import { db, useDatabase } from './db'
 import * as data from './data'
 import { fmtSets } from './logic'
 import { AccountMismatch, pendingCount, syncNow, type Pulled, type Remote } from './sync'
-import type { ContractExerciseDoc, ContractMeasurementDoc, ContractProgram, ContractSession } from './contract'
+import type { ContractExerciseDoc, ContractMeasurementDoc, ContractPhaseDoc, ContractProgram, ContractSession } from './contract'
 
 /** Serwer w pamięci zachowujący się jak tabele *_revisions: tylko dopisywanie, klucz (user, id, rev). */
 class MemoryServer {
@@ -11,6 +11,7 @@ class MemoryServer {
   programs: { user: string; doc: ContractProgram; at: string }[] = []
   exercises: { user: string; doc: ContractExerciseDoc; at: string }[] = []
   measurements: { user: string; doc: ContractMeasurementDoc; at: string }[] = []
+  phases: { user: string; doc: ContractPhaseDoc; at: string }[] = []
   clock = 0
   tick() { return new Date(Date.UTC(2026, 11, 18, 12, 0, 0, ++this.clock * 1000)).toISOString() }
   remote(user: string | null): Remote {
@@ -79,6 +80,25 @@ class MemoryServer {
       async pullMeasurements(since) {
         const latest = new Map<string, (typeof srv.measurements)[number]>()
         for (const r of srv.measurements.filter((x) => x.user === user)) if (!latest.has(r.doc.id) || latest.get(r.doc.id)!.doc.rev < r.doc.rev) latest.set(r.doc.id, r)
+        return [...latest.values()].filter((r) => !since || r.at > since).sort((a, b) => a.at.localeCompare(b.at))
+          .map((r) => ({ doc: structuredClone(r.doc), received_at: r.at }))
+      },
+      async insertPhases(docs) {
+        const conflicts: string[] = []
+        for (const d of docs) {
+          if (d.user_id !== user) throw new Error('RLS: obcy user_id')
+          if (srv.phases.some((r) => r.user === user && r.doc.id === d.id && r.doc.rev === d.rev)) conflicts.push(d.id)
+          else srv.phases.push({ user: user!, doc: structuredClone(d), at: srv.tick() })
+        }
+        return conflicts
+      },
+      async latestPhase(id) {
+        const all = srv.phases.filter((r) => r.user === user && r.doc.id === id).sort((a, b) => b.doc.rev - a.doc.rev)
+        return all[0] ? structuredClone(all[0].doc) : null
+      },
+      async pullPhases(since) {
+        const latest = new Map<string, (typeof srv.phases)[number]>()
+        for (const r of srv.phases.filter((x) => x.user === user)) if (!latest.has(r.doc.id) || latest.get(r.doc.id)!.doc.rev < r.doc.rev) latest.set(r.doc.id, r)
         return [...latest.values()].filter((r) => !since || r.at > since).sort((a, b) => a.at.localeCompare(b.at))
           .map((r) => ({ doc: structuredClone(r.doc), received_at: r.at }))
       },
@@ -364,5 +384,34 @@ describe('synchronizacja pomiarów', () => {
     expect(r.conflicts).toBe(1)
     expect((await data.measurementsAsc())[0].values[0].value).toBe(77.5)
     expect(srv.measurements.map((x) => x.doc.values[0].value).sort()).toEqual([77.3, 77.4, 77.5])
+  })
+})
+
+describe('synchronizacja faz', () => {
+  it('faza z telefonu trafia na komputer; zakończenie poprzedniej też; usunięcie wraca', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const input: data.PhaseInput = {
+      type: 'cut', status: 'ongoing', start: '2026-11-03', end: null, goal: '', kcal: 2200, protein: null, fat: null, carbs: null,
+      paceTarget: -0.5, steps: null, strengthPerWeek: 3, cardioPerWeek: null, cardioMin: null, cardioIntensity: null, otherActivity: '', planId: null, note: '',
+    }
+    const a = await data.savePhase(null, input)
+    await syncNow(srv.remote('u1'))
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    expect((await data.phasesAll()).map((p) => [p.type, p.status, p.kcal])).toEqual([['cut', 'ongoing', 2200]])
+    await data.savePhase(null, { ...input, type: 'maintenance', start: '2026-12-15' })
+    expect(await pendingCount()).toBe(2)
+    await syncNow(srv.remote('u1'))
+    dev.phone()
+    await syncNow(srv.remote('u1'))
+    expect((await db.phases.get(a.id))!.status).toBe('done')
+    await data.deletePhase(a.id)
+    await syncNow(srv.remote('u1'))
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    expect((await data.phasesAll()).map((p) => p.type)).toEqual(['maintenance'])
+    expect(srv.phases.filter((r) => r.doc.id === a.id).map((r) => r.doc.status)).toEqual(['ongoing', 'done', 'deleted'])
   })
 })

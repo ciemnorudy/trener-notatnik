@@ -1,4 +1,4 @@
-import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Plan, type PlanDay, type Session, type SetRow } from './db'
+import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
 import { applyChecks, doneSets, now, slug, uid } from './logic'
 import { toContractPrograms, toContractSession, type ContractExport, type Identity } from './contract'
 
@@ -508,6 +508,71 @@ export async function deleteMeasurement(id: string): Promise<void> {
   })
 }
 
+// ---------- fazy (kontrakt trener.phase/1) ----------
+
+export type PhaseInput = Omit<Phase, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'rev'>
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+const phaseView = (p: Phase) => { const { createdAt: _c, updatedAt: _u, rev: _r, deletedAt: _d, ...rest } = p; return rest }
+
+export async function phasesAll(): Promise<Phase[]> {
+  return (await db.phases.toArray()).filter((p) => !p.deletedAt)
+}
+
+/** Nowa faza (id = null) albo poprawka (rev+1, wpis w historii). F2: gdy ta faza trwa, poprzednia trwająca się kończy. */
+export async function savePhase(id: string | null, input: PhaseInput): Promise<Phase> {
+  for (const d of [input.start, input.end]) if (d && (!DATE.test(d) || Number.isNaN(Date.parse(d)))) throw new Error('Zła data')
+  if (input.start && input.end && input.end < input.start) throw new Error('Koniec przed startem')
+  if (input.status !== 'planned' && !input.start) throw new Error('Podaj datę startu')
+  if (input.status === 'done' && !input.end) throw new Error('Podaj datę końca')
+  const num = (v: number | null) => (v != null && Number.isFinite(v) && v >= 0 ? v : null)
+  const clean: PhaseInput = {
+    ...input,
+    end: input.status === 'ongoing' ? null : input.end,
+    goal: input.goal.trim(), otherActivity: input.otherActivity.trim(), note: input.note.trim(),
+    kcal: input.kcal != null && input.kcal > 0 ? input.kcal : null,
+    protein: num(input.protein), fat: num(input.fat), carbs: num(input.carbs),
+    paceTarget: input.paceTarget != null && Number.isFinite(input.paceTarget) ? input.paceTarget : null,
+    steps: num(input.steps) != null ? Math.round(input.steps!) : null,
+    strengthPerWeek: num(input.strengthPerWeek), cardioPerWeek: num(input.cardioPerWeek), cardioMin: num(input.cardioMin),
+  }
+  const ts = now()
+  return db.transaction('rw', db.phases, db.changes, async () => {
+    let saved: Phase
+    if (!id) {
+      saved = { ...clean, id: uid(), createdAt: ts, updatedAt: ts, deletedAt: null, rev: 1 }
+      await db.phases.add(saved)
+    } else {
+      const cur = await db.phases.get(id)
+      if (!cur || cur.deletedAt) throw new Error('Nie ma takiej fazy')
+      saved = { ...cur, ...clean, updatedAt: ts, rev: (cur.rev ?? 1) + 1 }
+      await db.phases.put(saved)
+      await db.changes.add({ at: ts, entity: 'phase', entityId: id, before: phaseView(cur), after: phaseView(saved), device: device() })
+    }
+    if (saved.status === 'ongoing') {
+      for (const o of await db.phases.toArray()) {
+        if (o.id === saved.id || o.deletedAt || o.status !== 'ongoing') continue
+        const end = o.start && o.start > saved.start! ? o.start : saved.start
+        const next: Phase = { ...o, status: 'done', end, updatedAt: ts, rev: (o.rev ?? 1) + 1 }
+        await db.phases.put(next)
+        await db.changes.add({ at: ts, entity: 'phase', entityId: o.id, before: { status: o.status, end: o.end }, after: { status: 'done', end },
+          device: device(), reason: 'rozpoczęto nową fazę' })
+      }
+    }
+    return saved
+  })
+}
+
+export async function deletePhase(id: string): Promise<void> {
+  await db.transaction('rw', db.phases, db.changes, async () => {
+    const cur = await db.phases.get(id)
+    if (!cur || cur.deletedAt) return
+    const ts = now()
+    await db.phases.put({ ...cur, deletedAt: ts, updatedAt: ts, rev: (cur.rev ?? 1) + 1 })
+    await db.changes.add({ at: ts, entity: 'phase', entityId: id, before: phaseView(cur), after: { deleted: true }, device: device() })
+  })
+}
+
 // ---------- eksport / import ----------
 
 export const FORMAT = 'trener-notatnik'
@@ -523,6 +588,7 @@ export interface Dump {
     entries: Entry[]
     changes: Change[]
     measurements?: Measurement[]
+    phases?: Phase[]
   }
 }
 
@@ -538,17 +604,18 @@ export async function exportAll(): Promise<Dump> {
       entries: await db.entries.toArray(),
       changes: await db.changes.toArray(),
       measurements: await db.measurements.toArray(),
+      phases: await db.phases.toArray(),
     },
   }
 }
 
 /** Import scala po id (nowsze updatedAt wygrywa). Służy do przywracania kopii i do importu historii. */
-export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number; measurements: number }> {
+export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number; measurements: number; phases: number }> {
   const dump = raw as Dump
   if (!dump || dump.format !== FORMAT || !dump.data) throw new Error('To nie jest plik eksportu notatnika.')
   const d = dump.data
-  const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0, measurements: 0 }
-  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.measurements], async () => {
+  const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0, measurements: 0, phases: 0 }
+  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.measurements, db.phases], async () => {
     for (const ex of d.exercises ?? []) {
       const cur = await db.exercises.get(ex.id)
       if (!cur || cur.updatedAt < ex.updatedAt) { await db.exercises.put(ex); counts.exercises++ }
@@ -569,6 +636,10 @@ export async function importAll(raw: unknown): Promise<{ sessions: number; entri
     for (const m of d.measurements ?? []) {
       const cur = await db.measurements.get(m.id)
       if (!cur || cur.updatedAt < m.updatedAt) { await db.measurements.put(m); counts.measurements++ }
+    }
+    for (const p of d.phases ?? []) {
+      const cur = await db.phases.get(p.id)
+      if (!cur || cur.updatedAt < p.updatedAt) { await db.phases.put(p); counts.phases++ }
     }
     for (const c of d.changes ?? []) {
       const { id: _drop, ...rest } = c
@@ -639,7 +710,7 @@ export async function exportCsv(): Promise<string> {
 }
 
 export async function wipeAll(): Promise<void> {
-  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.settings, db.measurements], async () => {
-    await Promise.all([db.exercises.clear(), db.plans.clear(), db.sessions.clear(), db.entries.clear(), db.changes.clear(), db.settings.clear(), db.measurements.clear()])
+  await db.transaction('rw', [db.exercises, db.plans, db.sessions, db.entries, db.changes, db.settings, db.measurements, db.phases], async () => {
+    await Promise.all([db.phases.clear(), db.exercises.clear(), db.plans.clear(), db.sessions.clear(), db.entries.clear(), db.changes.clear(), db.settings.clear(), db.measurements.clear()])
   })
 }

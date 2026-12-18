@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { ContractExerciseDoc, ContractMeasurementDoc, ContractProgram, ContractSession } from './contract'
+import type { ContractExerciseDoc, ContractMeasurementDoc, ContractPhaseDoc, ContractProgram, ContractSession } from './contract'
 import type { Pulled, Remote } from './sync'
 import { identity } from './data'
 
@@ -39,7 +39,7 @@ function toError(e: unknown): Error {
   return new Error(/fetch|network/i.test(m) ? 'Brak połączenia z serwerem' : m)
 }
 
-type Table = 'session_revisions' | 'program_revisions' | 'exercise_revisions' | 'measurement_revisions'
+type Table = 'session_revisions' | 'program_revisions' | 'exercise_revisions' | 'measurement_revisions' | 'phase_revisions'
 
 /** Wstawia rewizje; duplikat (id, rev) = konflikt. Najpierw paczką, przy duplikacie pojedynczo. */
 async function insertAll<D extends { id: string; rev: number; device_id?: string }>(sb: SupabaseClient, table: Table, docs: D[], key: (d: D) => string) {
@@ -101,6 +101,18 @@ export function supabaseRemote(): Remote | null {
     pullMeasurements: (since) =>
       pages<Pulled<ContractMeasurementDoc>>((a, b) => {
         let q = sb.from('measurement_latest').select('doc, received_at').order('received_at').order('id').range(a, b)
+        if (since) q = q.gt('received_at', since)
+        return q
+      }),
+    insertPhases: (docs: ContractPhaseDoc[]) => insertAll(sb, 'phase_revisions', docs, (d) => d.id),
+    async latestPhase(id) {
+      const { data, error } = await sb.from('phase_revisions').select('doc').eq('id', id).order('rev', { ascending: false }).limit(1)
+      if (error) throw toError(error)
+      return (data?.[0]?.doc as ContractPhaseDoc | undefined) ?? null
+    },
+    pullPhases: (since) =>
+      pages<Pulled<ContractPhaseDoc>>((a, b) => {
+        let q = sb.from('phase_latest').select('doc, received_at').order('received_at').order('id').range(a, b)
         if (since) q = q.gt('received_at', since)
         return q
       }),
