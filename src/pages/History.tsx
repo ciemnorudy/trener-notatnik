@@ -96,7 +96,8 @@ function Sheet({ sessions, bySession, names, dayOrder, planOrder }: {
           <tbody>
             {exIds.map((id) => (
               <tr key={id}>
-                <td>{names?.get(id)?.name ?? id}</td>
+                <td><a href={`#/historia/c/${encodeURIComponent(id)}`}>{names?.get(id)?.name ?? id}</a>
+                  {(names?.get(id) as { counterweight?: boolean } | undefined)?.counterweight && <span className="n">kg = odciążenie</span>}</td>
                 {picked.map((s) => {
                   const e = (bySession.get(s.id) ?? []).find((x) => x.exerciseId === id)
                   if (!e) return <td key={s.id} className="sub">—</td>
@@ -114,7 +115,7 @@ function Sheet({ sessions, bySession, names, dayOrder, planOrder }: {
           </tbody>
         </table>
       </div>
-      <div className="sub">Kliknij komórkę, żeby poprawić. Poprawka zakończonej sesji trafia do historii zmian.</div>
+      <div className="sub">Kliknij nazwę, żeby zobaczyć całą historię ćwiczenia, a komórkę, żeby poprawić. Poprawka zakończonej sesji trafia do historii zmian.</div>
     </div>
   )
 }

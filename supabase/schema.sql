@@ -70,7 +70,7 @@ revoke all on public.session_revisions, public.program_revisions, public.session
 grant select, insert on public.session_revisions, public.program_revisions to authenticated;
 grant select on public.session_latest to authenticated;
 
--- ---------- ćwiczenia: trener.exercise/1 (dodane 2026-12-18) ----------
+-- ---------- ćwiczenia: trener.exercise/1 i /2 (dodane 2026-12-18) ----------
 create table if not exists public.exercise_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          text        not null,
@@ -80,11 +80,19 @@ create table if not exists public.exercise_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint exercise_doc_matches check (
-    doc ->> 'schema' = 'trener.exercise/1'
+    doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2')
     and doc ->> 'id' = id
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
+);
+-- migracja /1 → /2 dla bazy założonej wcześniej (idempotentna)
+alter table public.exercise_revisions drop constraint if exists exercise_doc_matches;
+alter table public.exercise_revisions add constraint exercise_doc_matches check (
+  doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2')
+  and doc ->> 'id' = id
+  and (doc ->> 'rev')::int = rev
+  and doc ->> 'user_id' = user_id::text
 );
 create index if not exists exercise_revisions_received on public.exercise_revisions (user_id, received_at);
 

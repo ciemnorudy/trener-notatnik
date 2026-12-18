@@ -5,6 +5,7 @@ import Start from './pages/Start'
 import SessionView from './pages/SessionView'
 import EntryView from './pages/EntryView'
 import History from './pages/History'
+import ExerciseHistory from './pages/ExerciseHistory'
 import Plans from './pages/Plans'
 import PlanEdit from './pages/PlanEdit'
 import Exercises from './pages/Exercises'
@@ -34,6 +35,7 @@ export default function App() {
   let page
   if (top === 's' && route[1] && route[2] === 'e' && route[3]) page = <EntryView sessionId={route[1]} entryId={route[3]} />
   else if (top === 's' && route[1]) page = <SessionView id={route[1]} />
+  else if (top === 'historia' && route[1] === 'c' && route[2]) page = <ExerciseHistory key={route[2]} id={decodeURIComponent(route[2])} />
   else if (top === 'historia') page = <History />
   else if (top === 'plan' && route[1] === 'cwiczenia') page = <Exercises />
   else if (top === 'plan' && route[1]) page = <PlanEdit key={route[1]} id={route[1]} />

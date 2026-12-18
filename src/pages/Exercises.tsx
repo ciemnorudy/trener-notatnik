@@ -12,8 +12,8 @@ export const MODES: { id: ExerciseMode; label: string; help: string }[] = [
 ]
 const modeLabel = (m?: ExerciseMode) => MODES.find((x) => x.id === (m ?? 'weight'))!.label
 
-interface Form { name: string; mode: ExerciseMode; defaultVariant: string; note: string }
-const toForm = (e?: Exercise): Form => ({ name: e?.name ?? '', mode: e?.mode ?? 'weight', defaultVariant: e?.defaultVariant ?? '', note: e?.note ?? '' })
+interface Form { name: string; mode: ExerciseMode; counterweight: boolean; defaultVariant: string; note: string }
+const toForm = (e?: Exercise): Form => ({ name: e?.name ?? '', mode: e?.mode ?? 'weight', counterweight: !!e?.counterweight, defaultVariant: e?.defaultVariant ?? '', note: e?.note ?? '' })
 
 export default function Exercises() {
   const list = useLiveQuery(() => data.exerciseList(), [])
@@ -44,7 +44,7 @@ export default function Exercises() {
     setErr(null)
     try {
       const ex = await data.saveExercise(editing === 'new' ? null : editing, {
-        name: form.name, mode: form.mode, defaultVariant: form.defaultVariant, note: form.note,
+        name: form.name, mode: form.mode, counterweight: form.counterweight, defaultVariant: form.defaultVariant, note: form.note,
       })
       setEditing(null)
       toast({ text: `Zapisano: ${ex.name}` })
@@ -74,6 +74,12 @@ export default function Exercises() {
         </div>
         <small>{MODES.find((m) => m.id === form.mode)!.help}</small>
       </div>
+      {form.mode === 'weight' && (
+        <label className="toggle">
+          <input type="checkbox" checked={form.counterweight} onChange={(x) => setForm({ ...form, counterweight: x.target.checked })} />
+          <span>Kilogramy odciążają<small> · maszyna z przeciwwagą, np. podciąganie: mniej kg = mniej pomocy</small></span>
+        </label>
+      )}
       <label className="lbl"><span>Domyślny wariant<small> · gdy nie ma jeszcze historii, np. „Smith”</small></span>
         <input className="field" list="ex-variants" value={form.defaultVariant} onChange={(x) => setForm({ ...form, defaultVariant: x.target.value })} />
         <datalist id="ex-variants">{[...(e ? variants?.get(e.id) ?? [] : [])].map((v) => <option key={v} value={v} />)}</datalist>
@@ -89,13 +95,14 @@ export default function Exercises() {
           ? <button className="btn ghost" onClick={() => archive(e, false)}>Przywróć</button>
           : <button className="btn ghost danger" onClick={() => archive(e, true)}>Do archiwum</button>)}
       </div>
+      {e && (usage?.get(e.id)?.entries ?? 0) > 0 && <a href={`#/historia/c/${encodeURIComponent(e.id)}`}>Cała historia ćwiczenia ›</a>}
       {e && <small className="sub">Zmiana nazwy nie zmienia zapisanych treningów — w historii zostaje nazwa z dnia treningu.</small>}
     </div>
   )
 
   const row = (e: Exercise) => {
     const u = usage?.get(e.id)
-    const bits = [modeLabel(e.mode), e.defaultVariant, u?.plans.length ? `w planie: ${u.plans.join(', ')}` : null, u?.entries ? `${u.entries}× w historii` : null]
+    const bits = [modeLabel(e.mode), e.counterweight ? 'kg = odciążenie' : null, e.defaultVariant, u?.plans.length ? `w planie: ${u.plans.join(', ')}` : null, u?.entries ? `${u.entries}× w historii` : null]
     return editing === e.id ? <div key={e.id}>{editor(e)}</div> : (
       <button key={e.id} className="exrow" onClick={() => edit(e)}>
         <span className="n">{e.name}</span>

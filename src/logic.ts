@@ -154,3 +154,59 @@ export function plural(n: number, one: string, few: string, many: string): strin
   return `${n} ${w}`
 }
 export const exercisesN = (n: number) => plural(n, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')
+
+// ---------- szybki wpis całego ćwiczenia jednym ciągiem (parytet z komórką arkusza) ----------
+
+export type QuickMode = 'weight' | 'bodyweight' | 'assist'
+export type Quick = { sets: SetRow[]; error?: undefined } | { sets?: undefined; error: string }
+
+const NUM = '(\\d+(?:[.,]\\d+)?)'
+const MAX_SETS = 20
+
+/**
+ * „10×50, 8×60” · „5/5/5 × 60” · „3×5×100” (serie × powt. × kg) · „10;50/7;60” (jak w arkuszu)
+ * · „15/12/10” (same powtórzenia) · „8/8/6 czerwona” (guma). Nic nie zgaduje: czego nie rozumie, zwraca jako błąd.
+ */
+export function parseQuick(raw: string, mode: QuickMode): Quick {
+  const t = raw.trim().toLowerCase().replace(/[×*]/g, 'x').replace(/\s*([x;:])\s*/g, '$1').replace(/\s*\/\s*/g, '/')
+  if (!t) return { error: 'Wpisz serie, np. 10×50, 8×60.' }
+  const kg = (s: string) => Number(s.replace(',', '.'))
+  const reps = (s: string) => Number(s)
+
+  if (mode === 'assist') {
+    const m = t.match(/^(\d+(?:[/,\s]+\d+)*)\s*(.*)$/)
+    if (!m) return { error: 'Zacznij od powtórzeń, np. 8/8/6 czerwona.' }
+    if (/^[x;:]/.test(m[2])) return { error: 'Tu zamiast kilogramów wpisz opis wspomagania, np. 8/8/6 czerwona.' }
+    const list = m[1].split(/[/,\s]+/).filter(Boolean).map(reps)
+    const assist = m[2].replace(/^[·\-–,]\s*/, '').trim() || null
+    return check(list.map((r) => ({ reps: r, kg: null, assist })))
+  }
+
+  let m = t.match(new RegExp(`^(\\d+)x(\\d+)x${NUM}$`))           // 3×5×100
+  if (m) return check(Array.from({ length: reps(m[1]) }, () => ({ reps: reps(m![2]), kg: kg(m![3]) })))
+  m = t.match(new RegExp(`^(\\d+(?:/\\d+)+)x${NUM}$`))              // 5/5/5×60
+  if (m) return check(m[1].split('/').map((r) => ({ reps: reps(r), kg: kg(m![2]) })))
+
+  const parts = t.split(/\/|,\s+|\s+/).filter(Boolean)
+  const sets: SetRow[] = []
+  for (const p of parts) {
+    const pm = p.match(new RegExp(`^(\\d+)(?:[x;:]${NUM})?$`))
+    if (!pm) return { error: `Nie rozumiem „${p}”. Przykład: 10×50, 8×60.` }
+    sets.push({ reps: reps(pm[1]), kg: pm[2] === undefined ? null : kg(pm[2]) })
+  }
+  return check(sets)
+}
+
+function check(sets: SetRow[]): Quick {
+  if (!sets.length) return { error: 'Brak serii.' }
+  if (sets.length > MAX_SETS) return { error: `To ${sets.length} serii — więcej niż ${MAX_SETS}. Literówka?` }
+  if (sets.some((s) => !Number.isInteger(s.reps) || (s.reps ?? 0) <= 0)) return { error: 'Powtórzenia muszą być liczbą całkowitą większą od zera.' }
+  return { sets }
+}
+
+/** Nagłówek kolumny ciężaru według ustawień ćwiczenia. */
+export function loadLabel(mode: QuickMode, counterweight?: boolean): string {
+  if (mode === 'assist') return 'guma'
+  if (mode === 'bodyweight') return '+kg'
+  return counterweight ? 'kg odc.' : 'kg'
+}

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type ExerciseMode, type SetRow } from '../db'
-import { EVENTS, checkSet, doneSets, fmtNum, fmtSet, fmtSets, parseNum, sessionLabel } from '../logic'
+import { EVENTS, checkSet, doneSets, fmtNum, fmtSet, fmtSets, loadLabel, parseNum, parseQuick, sessionLabel } from '../logic'
 import { go, useWakeLock } from '../ui'
 
 interface Row { reps: string; kg: string; assist: string }
@@ -39,6 +39,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const [newVariant, setNewVariant] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [swapTo, setSwapTo] = useState<string | null>(null)
+  const [quick, setQuick] = useState('')
   const names = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const inited = useRef<string | null>(null)
   useWakeLock(!!session && !session.endedAt)
@@ -74,6 +75,13 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     if (p) save(rows.map((r, j) => (j === i ? toRow(p) : r)))
   }
   const clearRow = (i: number) => save(rows.map((r, j) => (j === i ? { ...EMPTY } : r)))
+  const quickRes = quick.trim() ? parseQuick(quick, mode) : null
+  const applyQuick = () => {
+    if (!quickRes?.sets) return
+    save(quickRes.sets.map(toRow))
+    setDismissed(new Set())
+    setQuick('')
+  }
   const correct = (i: number, kg: number) => save(rows.map((r, j) => (j === i ? { ...r, kg: fmtNum(kg) } : r)))
 
   const setVariant = (v: string | null) => data.updateEntry(entry.id, { variant: v })
@@ -112,6 +120,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
         {planned && (planned.sets || planned.reps || planned.load)
           ? ` · plan: ${planned.sets ?? ''}${planned.sets && planned.reps ? ' × ' : ''}${planned.reps ?? ''}${planned.load ? `${planned.sets || planned.reps ? ' · ' : ''}${planned.load}` : ''}`
           : ''}
+        {' · '}<a href={`#/historia/c/${encodeURIComponent(entry.exerciseId)}`}>cała historia ›</a>
       </div>
       {(planned?.note || exercise?.note) && (
         <div className="exnote">{[planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>
@@ -129,9 +138,18 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
           <div className="sub">Zapis zostaje dokładnie tak, jak go wpiszesz.</div>
         </div>
       ) : (<>
+      <div className="stack quick">
+        <div className="row" style={{ gap: 8 }}>
+          <input className="field" enterKeyHint="done" aria-label="Szybki wpis wszystkich serii"
+            placeholder={mode === 'assist' ? 'szybko: 8/8/6 czerwona' : mode === 'bodyweight' ? 'szybko: 15/12/10' : 'szybko: 10×50, 8×60 albo 5/5/5 × 60'}
+            value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && applyQuick()} />
+          <button className="btn small" onClick={applyQuick} disabled={!quickRes?.sets}>Wstaw</button>
+        </div>
+        {quickRes && <div className={quickRes.error ? 'sub warn' : 'sub'}>{quickRes.error ?? `→ ${fmtSets(quickRes.sets!)} · zastąpi serie poniżej`}</div>}
+      </div>
       <div className="sets" style={{ marginTop: 8 }}>
         <span className="h">#</span><span className="h">powt.</span>
-        <span className="h">{mode === 'assist' ? 'guma' : mode === 'bodyweight' ? '+kg' : 'kg'}</span><span className="h">poprz.</span><span />
+        <span className="h">{loadLabel(mode, exercise?.counterweight)}</span><span className="h">poprz.</span><span />
         {rows.map((r, i) => {
           const p = ph(i)
           const live = entry.sets[i]
@@ -148,7 +166,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
                   placeholder={p?.assist ?? 'np. czerwona'} value={r.assist} onChange={(e) => edit(i, 'assist', e.target.value)} />
               ) : (
                 <input className={`num ${live?.flag === 'suspect' ? 'warnb' : ''}`} inputMode="decimal" enterKeyHint="next"
-                  aria-label={`Seria ${i + 1}, ${mode === 'bodyweight' ? 'dodatkowe kilogramy' : 'kilogramy'}`}
+                  aria-label={`Seria ${i + 1}, ${mode === 'bodyweight' ? 'dodatkowe kilogramy' : exercise?.counterweight ? 'kilogramy odciążenia' : 'kilogramy'}`}
                   placeholder={p ? (p.kg === null ? '—' : fmtNum(p.kg)) : mode === 'bodyweight' ? '—' : ''} value={r.kg} onChange={(e) => edit(i, 'kg', e.target.value)} />
               )}
               <span className="prev">{p ? fmtSet(p) : ''}</span>

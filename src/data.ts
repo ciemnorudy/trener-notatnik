@@ -43,6 +43,7 @@ export async function exerciseNames(): Promise<string[]> {
 export interface ExerciseInput {
   name: string
   mode: ExerciseMode
+  counterweight?: boolean
   defaultVariant: string | null
   note: string | null
 }
@@ -56,7 +57,7 @@ export async function saveExercise(id: string | null, input: ExerciseInput): Pro
     const clash = all.find((e) => e.id !== id && knownAs(e, name))
     if (clash) throw new Error(`„${name}” już jest w bibliotece${same(clash.name, name) ? '' : ` jako „${clash.name}”`}`)
     const ts = now()
-    const fields = { mode: input.mode, defaultVariant: blankOrNull(input.defaultVariant), note: blankOrNull(input.note) }
+    const fields = { mode: input.mode, counterweight: input.mode === 'weight' && !!input.counterweight, defaultVariant: blankOrNull(input.defaultVariant), note: blankOrNull(input.note) }
     if (!id) {
       const base = slug(name) || 'cwiczenie'
       const ex: Exercise = {
@@ -103,7 +104,7 @@ function blankOrNull(t: string | null | undefined): string | null {
   return v ? v : null
 }
 function pick(e: Exercise) {
-  return { name: e.name, mode: e.mode ?? 'weight', defaultVariant: e.defaultVariant ?? null, note: e.note ?? null }
+  return { name: e.name, mode: e.mode ?? 'weight', counterweight: !!e.counterweight, defaultVariant: e.defaultVariant ?? null, note: e.note ?? null }
 }
 
 // ---------- plany (kontrakt trener.program/1: wiele programów, jeden aktywny) ----------
@@ -239,6 +240,17 @@ export async function previousEntry(exerciseId: string, beforeSortKey: number): 
     .reverse()
     .toArray()
   return list.find((e) => !e.deletedAt && doneSets(e.sets).length > 0)
+}
+
+/** Cała historia jednego ćwiczenia, od najnowszej sesji (parytet z wierszem arkusza). */
+export async function exerciseHistory(exerciseId: string): Promise<{ entry: Entry; session: Session }[]> {
+  const entries = (await db.entries.where('exerciseId').equals(exerciseId).toArray()).filter((e) => !e.deletedAt)
+  const sessions = new Map((await db.sessions.bulkGet([...new Set(entries.map((e) => e.sessionId))]))
+    .filter((s): s is Session => !!s && !s.deletedAt).map((s) => [s.id, s]))
+  return entries
+    .filter((e) => sessions.has(e.sessionId) && (doneSets(e.sets).length > 0 || e.events.length > 0 || !!e.note.trim() || !!e.text?.trim()))
+    .map((entry) => ({ entry, session: sessions.get(entry.sessionId)! }))
+    .sort((a, b) => b.session.sortKey - a.session.sortKey)
 }
 
 export async function startSession(plan: Plan | undefined, dayId: string | null): Promise<Session> {
