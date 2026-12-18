@@ -1,4 +1,4 @@
-import { db, type Change, type Entry, type Exercise, type Plan, type PlanDay, type Session, type SetRow } from './db'
+import { db, type Change, type Entry, type Exercise, type ExerciseMode, type Plan, type PlanDay, type Session, type SetRow } from './db'
 import { applyChecks, doneSets, now, slug, uid } from './logic'
 import { toContractPrograms, toContractSession, type ContractExport, type Identity } from './contract'
 
@@ -8,16 +8,21 @@ export function device(): Change['device'] {
   return typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'telefon' : 'komputer'
 }
 
-// ---------- ćwiczenia ----------
+// ---------- ćwiczenia (biblioteka, kontrakt trener.exercise/1) ----------
 
+const norm = (t: string) => t.trim().replace(/\s+/g, ' ')
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const knownAs = (e: Exercise, n: string) => same(e.name, n) || (e.aliases ?? []).some((a) => same(a, n))
+
+/** Ćwiczenie o tej nazwie (albo aliasie); nowe, jeśli nie ma. */
 export async function ensureExercise(name: string): Promise<Exercise> {
-  const clean = name.trim().replace(/\s+/g, ' ')
+  const clean = norm(name)
   const all = await db.exercises.toArray()
-  const found = all.find((e) => e.name.toLowerCase() === clean.toLowerCase())
+  const found = all.find((e) => same(e.name, clean)) ?? all.find((e) => knownAs(e, clean))
   if (found) return found
   const base = slug(clean) || 'cwiczenie'
   const id = all.some((e) => e.id === base) ? `${base}_${uid().slice(0, 6)}` : base
-  const ex: Exercise = { id, name: clean, createdAt: now(), updatedAt: now() }
+  const ex: Exercise = { id, name: clean, createdAt: now(), updatedAt: now(), mode: 'weight', rev: 1 }
   await db.exercises.add(ex)
   return ex
 }
@@ -26,38 +31,177 @@ export async function exerciseMap(): Promise<Map<string, Exercise>> {
   return new Map((await db.exercises.toArray()).map((e) => [e.id, e]))
 }
 
-// ---------- plan ----------
-
-export async function currentPlan(): Promise<Plan | undefined> {
-  const plans = await db.plans.toArray()
-  return plans.filter((p) => p.supersededAt === null).sort((a, b) => b.version - a.version)[0]
+export async function exerciseList(): Promise<Exercise[]> {
+  return (await db.exercises.toArray()).sort((a, b) => a.name.localeCompare(b.name, 'pl'))
 }
 
-export async function planHistory(): Promise<Plan[]> {
-  return (await db.plans.toArray()).sort((a, b) => b.version - a.version)
+/** Nazwy do wyboru (bez zarchiwizowanych). */
+export async function exerciseNames(): Promise<string[]> {
+  return (await exerciseList()).filter((e) => !e.archivedAt).map((e) => e.name)
 }
 
-/** Zapis planu = nowa wersja. Poprzednia zostaje (supersededAt). */
-export async function savePlan(name: string, days: PlanDay[], reason?: string): Promise<Plan> {
-  return db.transaction('rw', db.plans, db.changes, async () => {
-    const prev = await currentPlan()
+export interface ExerciseInput {
+  name: string
+  mode: ExerciseMode
+  defaultVariant: string | null
+  note: string | null
+}
+
+/** Nowe ćwiczenie albo zmiana ustawień. Zmiana nazwy: stara zostaje aliasem; historia nie zmienia się (E2, E3). */
+export async function saveExercise(id: string | null, input: ExerciseInput): Promise<Exercise> {
+  const name = norm(input.name)
+  if (!name) throw new Error('Wpisz nazwę ćwiczenia')
+  return db.transaction('rw', db.exercises, db.changes, async () => {
+    const all = await db.exercises.toArray()
+    const clash = all.find((e) => e.id !== id && knownAs(e, name))
+    if (clash) throw new Error(`„${name}” już jest w bibliotece${same(clash.name, name) ? '' : ` jako „${clash.name}”`}`)
     const ts = now()
-    const plan: Plan = {
-      id: uid(),
-      name: name.trim() || 'Mój plan',
-      version: (prev?.version ?? 0) + 1,
-      days,
-      createdAt: ts,
-      supersededAt: null,
-      reason,
-      lineageId: prev ? (prev.lineageId ?? prev.id) : undefined,
+    const fields = { mode: input.mode, defaultVariant: blankOrNull(input.defaultVariant), note: blankOrNull(input.note) }
+    if (!id) {
+      const base = slug(name) || 'cwiczenie'
+      const ex: Exercise = {
+        id: all.some((e) => e.id === base) ? `${base}_${uid().slice(0, 6)}` : base,
+        name, createdAt: ts, updatedAt: ts, rev: 1, aliases: [], archivedAt: null, ...fields,
+      }
+      await db.exercises.add(ex)
+      return ex
     }
-    if (!plan.lineageId) plan.lineageId = plan.id
-    if (prev) await db.plans.update(prev.id, { supersededAt: ts })
-    await db.plans.add(plan)
-    await db.changes.add({ at: ts, entity: 'plan', entityId: plan.id, before: prev?.id ?? null, after: plan.version, device: device(), reason })
-    return plan
+    const cur = all.find((e) => e.id === id)
+    if (!cur) throw new Error('Nie ma takiego ćwiczenia')
+    const aliases = [...(cur.aliases ?? [])]
+    if (!same(cur.name, name) && !aliases.some((a) => same(a, cur.name))) aliases.push(cur.name)
+    const next: Exercise = { ...cur, ...fields, name, aliases: aliases.filter((a) => !same(a, name)), updatedAt: ts, rev: (cur.rev ?? 1) + 1 }
+    await db.exercises.put(next)
+    await db.changes.add({ at: ts, entity: 'exercise', entityId: id, before: pick(cur), after: pick(next), device: device() })
+    return next
   })
+}
+
+export async function setExerciseArchived(id: string, archived: boolean): Promise<void> {
+  await db.transaction('rw', db.exercises, db.changes, async () => {
+    const cur = await db.exercises.get(id)
+    if (!cur) return
+    const ts = now()
+    await db.exercises.put({ ...cur, archivedAt: archived ? ts : null, updatedAt: ts, rev: (cur.rev ?? 1) + 1 })
+    await db.changes.add({ at: ts, entity: 'exercise', entityId: id, before: { archived: !!cur.archivedAt }, after: { archived }, device: device() })
+  })
+}
+
+/** Gdzie ćwiczenie jest używane: liczba zapisów w historii i plany (najnowsze wersje). */
+export async function exerciseUsage(): Promise<Map<string, { entries: number; plans: string[] }>> {
+  const out = new Map<string, { entries: number; plans: string[] }>()
+  const get = (id: string) => out.get(id) ?? (out.set(id, { entries: 0, plans: [] }), out.get(id)!)
+  for (const e of await db.entries.toArray()) if (!e.deletedAt) get(e.exerciseId).entries++
+  for (const p of await latestPlans()) {
+    for (const id of new Set(p.days.flatMap((d) => d.items.map((i) => i.exerciseId)))) get(id).plans.push(p.name)
+  }
+  return out
+}
+
+function blankOrNull(t: string | null | undefined): string | null {
+  const v = (t ?? '').trim()
+  return v ? v : null
+}
+function pick(e: Exercise) {
+  return { name: e.name, mode: e.mode ?? 'weight', defaultVariant: e.defaultVariant ?? null, note: e.note ?? null }
+}
+
+// ---------- plany (kontrakt trener.program/1: wiele programów, jeden aktywny) ----------
+
+const lineageOf = (p: Plan) => p.lineageId ?? p.id
+const isActive = (p: Plan) => (p.status ?? 'active') === 'active'
+
+/** Najnowsza wersja każdego planu. */
+export async function latestPlans(): Promise<Plan[]> {
+  const latest = new Map<string, Plan>()
+  for (const p of await db.plans.toArray()) {
+    const k = lineageOf(p)
+    const cur = latest.get(k)
+    if (!cur || p.version > cur.version || (p.version === cur.version && p.createdAt > cur.createdAt)) latest.set(k, p)
+  }
+  return [...latest.values()].sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.createdAt.localeCompare(a.createdAt))
+}
+
+/** Aktywny plan (najnowsza wersja). Gdyby po synchronizacji aktywne były dwa — wygrywa świeższy. */
+export async function currentPlan(): Promise<Plan | undefined> {
+  return (await latestPlans()).filter(isActive).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+}
+
+export async function planById(lineageId: string): Promise<Plan | undefined> {
+  return (await latestPlans()).find((p) => lineageOf(p) === lineageId)
+}
+
+/** Wersje jednego planu (domyślnie aktywnego), od najnowszej. */
+export async function planHistory(lineageId?: string): Promise<Plan[]> {
+  const cur = lineageId ? undefined : await currentPlan()
+  const target = lineageId ?? (cur ? lineageOf(cur) : undefined)
+  return (await db.plans.toArray()).filter((p) => !target || lineageOf(p) === target).sort((a, b) => b.version - a.version)
+}
+
+async function addVersion(prev: Plan | undefined, patch: Partial<Plan>, reason: string | undefined, lineageId?: string): Promise<Plan> {
+  const ts = now()
+  const plan: Plan = {
+    id: uid(),
+    name: prev?.name ?? 'Mój plan',
+    days: prev?.days ?? [],
+    status: prev?.status ?? 'active',
+    ...patch,
+    version: (prev?.version ?? 0) + 1,
+    createdAt: ts,
+    supersededAt: null,
+    reason,
+    lineageId: prev ? lineageOf(prev) : lineageId,
+  }
+  if (!plan.lineageId) plan.lineageId = plan.id
+  if (prev) await db.plans.update(prev.id, { supersededAt: ts })
+  await db.plans.add(plan)
+  await db.changes.add({ at: ts, entity: 'plan', entityId: plan.id, before: prev?.id ?? null, after: { version: plan.version, status: plan.status }, device: device(), reason })
+  return plan
+}
+
+/**
+ * Zapis planu = nowa wersja; poprzednia zostaje w historii.
+ * lineageId: undefined = aktywny plan, null = nowy plan (aktywny tylko, gdy żadnego aktywnego nie ma).
+ */
+export async function savePlan(name: string, days: PlanDay[], reason?: string, lineageId?: string | null): Promise<Plan> {
+  return db.transaction('rw', db.plans, db.changes, async () => {
+    const active = await currentPlan()
+    const prev = lineageId === undefined ? active : lineageId === null ? undefined : await planById(lineageId)
+    const status = prev?.status ?? (active ? 'archived' : 'active')
+    return addVersion(prev, { name: name.trim() || 'Mój plan', days, status }, reason)
+  })
+}
+
+/** Ustaw plan jako aktywny; dotychczas aktywny przestaje nim być (obie zmiany jako nowe wersje). */
+export async function activatePlan(lineageId: string): Promise<void> {
+  await db.transaction('rw', db.plans, db.changes, async () => {
+    const target = await planById(lineageId)
+    if (!target) return
+    for (const p of (await latestPlans()).filter((x) => isActive(x) && lineageOf(x) !== lineageId)) {
+      await addVersion(p, { status: 'archived' }, `aktywny jest teraz „${target.name}”`)
+    }
+    if (!isActive(target)) await addVersion(target, { status: 'active' }, 'ustawiony jako aktywny')
+  })
+}
+
+export async function deactivatePlan(lineageId: string): Promise<void> {
+  await db.transaction('rw', db.plans, db.changes, async () => {
+    const p = await planById(lineageId)
+    if (p && isActive(p)) await addVersion(p, { status: 'archived' }, 'wyłączony')
+  })
+}
+
+/** Kopia planu jako nowy, nieaktywny plan (treningi kopiowane, nie współdzielone). */
+export async function duplicatePlan(lineageId: string, name: string): Promise<Plan> {
+  return db.transaction('rw', db.plans, db.changes, async () => {
+    const src = await planById(lineageId)
+    if (!src) throw new Error('Nie ma takiego planu')
+    return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived' }, `kopia planu „${src.name}”`)
+  })
+}
+
+export function copyDay(d: PlanDay): PlanDay {
+  return { ...structuredClone(d), id: uid() }
 }
 
 export function newDay(name: string): PlanDay {
@@ -117,7 +261,9 @@ export async function startSession(plan: Plan | undefined, dayId: string | null)
   const entries: Entry[] = []
   for (const [i, item] of (day?.items ?? []).entries()) {
     const prev = await previousEntry(item.exerciseId, session.sortKey)
-    entries.push(newEntry(session, item.exerciseId, names.get(item.exerciseId)?.name, i, prev?.variant ?? null))   // wariant zostaje do zmiany
+    const ex = names.get(item.exerciseId)
+    // wariant zostaje do zmiany; bez historii — z planu, potem domyślny z biblioteki
+    entries.push(newEntry(session, item.exerciseId, ex?.name, i, prev?.variant ?? item.variant ?? ex?.defaultVariant ?? null))
   }
   await db.transaction('rw', db.sessions, db.entries, async () => {
     await db.sessions.add(session)
@@ -147,7 +293,7 @@ export async function addExerciseToSession(sessionId: string, name: string): Pro
   const ex = await ensureExercise(name)
   const entries = await sessionEntries(sessionId)
   const prev = await previousEntry(ex.id, s.sortKey)
-  const e = newEntry(s, ex.id, ex.name, entries.length, prev?.variant ?? null)
+  const e = newEntry(s, ex.id, ex.name, entries.length, prev?.variant ?? ex.defaultVariant ?? null)
   await db.transaction('rw', db.entries, db.sessions, async () => {
     await db.entries.add(e)
     await touchSession(sessionId)
@@ -359,16 +505,17 @@ export async function importAll(raw: unknown): Promise<{ sessions: number; entri
 }
 
 /** Po imporcie może być kilka „bieżących” planów: zostaje najnowszy, reszta superseded. */
+/** Po imporcie: w każdym planie jedna bieżąca wersja, aktywny najwyżej jeden plan (świeższy). */
 async function keepOneCurrentPlan() {
-  const cur = (await db.plans.toArray()).filter((p) => p.supersededAt === null).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  let version = Math.max(0, ...(await db.plans.toArray()).map((p) => p.version))
-  for (const [i, p] of cur.entries()) {
-    if (i === 0) {
-      if (cur.length > 1) await db.plans.update(p.id, { version: ++version })
-    } else {
-      await db.plans.update(p.id, { supersededAt: now() })
-    }
+  const all = await db.plans.toArray()
+  const groups = new Map<string, Plan[]>()
+  for (const p of all) groups.set(lineageOf(p), [...(groups.get(lineageOf(p)) ?? []), p])
+  for (const versions of groups.values()) {
+    const cur = versions.filter((p) => p.supersededAt === null).sort((a, b) => b.version - a.version || b.createdAt.localeCompare(a.createdAt))
+    for (const p of cur.slice(1)) await db.plans.update(p.id, { supersededAt: now() })
   }
+  const active = (await latestPlans()).filter(isActive).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  for (const p of active.slice(1)) await db.plans.update(p.id, { status: 'archived' })
 }
 
 /** Tożsamość do kontraktu: użytkownik (do czasu kont = „local”) i stałe id tego urządzenia. */

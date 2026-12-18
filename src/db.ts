@@ -2,17 +2,29 @@ import Dexie, { type Table } from 'dexie'
 
 /** Model danych notatnika. Wszystko z UUID i updatedAt — pod przyszłą synchronizację z bazą. */
 
+/** Jak zapisywać serie na sali (kontrakt trener.exercise/1, E4). */
+export type ExerciseMode = 'weight' | 'bodyweight' | 'assist'
+
 export interface Exercise {
   id: string
   name: string
   createdAt: string
   updatedAt: string
+  mode?: ExerciseMode            // brak = weight
+  defaultVariant?: string | null
+  note?: string | null           // technika, ustawienie sprzętu
+  aliases?: string[]             // poprzednie nazwy
+  archivedAt?: string | null
+  rev?: number                   // rewizja do synchronizacji (brak = 1)
 }
 
 export interface PlanItem {
   exerciseId: string
   sets?: number | null      // opis planu (nie podpowiedź na sali)
   reps?: string | null      // np. "6–12"
+  load?: string | null      // obciążenie z planu, tekstem: "85", "fiolet"
+  variant?: string | null   // wariant domyślny z planu
+  note?: string | null
 }
 
 export interface PlanDay {
@@ -32,6 +44,8 @@ export interface Plan {
   reason?: string
   /** Stały identyfikator programu przez wszystkie wersje (kontrakt: program.id; version = rev). */
   lineageId?: string
+  /** Stan programu w tej wersji. Brak = aktywny (dane sprzed wielu planów). Aktywny jest jeden plan naraz. */
+  status?: 'active' | 'archived'
 }
 
 export interface Session {
@@ -94,7 +108,7 @@ export interface Entry {
 export interface Change {
   id?: number
   at: string
-  entity: 'entry' | 'session' | 'plan'
+  entity: 'entry' | 'session' | 'plan' | 'exercise'
   entityId: string
   before: unknown
   after: unknown

@@ -41,8 +41,18 @@ py app/tools/eksport_historii.py   # → app/tools/historia.json (poza gitem, to
 ```
 W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory deterministyczne), nie dubluje.
 
+## Plany i ćwiczenia (iteracja 3)
+- **Plany** (`#/plan`): wiele planów, aktywny jeden (podpowiada kolejny trening na starcie). Ustaw jako aktywny, duplikuj, edytuj.
+  Każdy zapis = nowa wersja planu; zmiana aktywnego planu też jest wersją (`status` w `trener.program/1`).
+- **Treningi** (A, B, C…) należą do planu; do nowego planu kopiuje się je („Skopiuj trening z innego planu”).
+  Przy ćwiczeniu: serie, powtórzenia, obciążenie (tekst), wariant, notatka — opis planu widoczny na sali, nie podpowiedź.
+- **Ćwiczenia** (`#/plan/cwiczenia`): biblioteka z ustawieniami — sposób zapisu (ciężar × powt. / masa ciała / z gumą),
+  domyślny wariant, notatka. Zmiana nazwy zostawia starą jako alias; archiwum zamiast usuwania.
+  Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
+- Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
+
 ## Synchronizacja (iteracja 2)
-Serwer: Supabase (darmowy plan). Na serwer trafiają **wyłącznie dokumenty kontraktu** (`trener.session/1`, `trener.program/1`).
+Serwer: Supabase (darmowy plan). Na serwer trafiają **wyłącznie dokumenty kontraktu** (`trener.session/1`, `trener.program/1`, `trener.exercise/1`).
 - Tabele `session_revisions` / `program_revisions` tylko dopisują (bez UPDATE/DELETE) — każda wersja zostaje.
   RLS: każde konto widzi tylko swoje wiersze. Schemat: `supabase/schema.sql`.
 - Wysyłka: sesje z lokalnym `rev` > ostatnio wysłanego. Konflikt (ten sam `rev` z dwóch urządzeń): przy tej samej treści
@@ -76,6 +86,7 @@ Bez tych zmiennych aplikacja buduje się normalnie i działa jak w iteracji 1 (s
 - `src/contract.ts` mapowanie na kontrakty (format wymiany) · `src/contract.test.ts` walidacja schematami z `../docs/contracts/`
 - `src/sync.ts` reguły synchronizacji (interfejs `Remote`, testy na serwerze w pamięci: `src/sync.test.ts`)
   · `src/remote.ts` Supabase · `src/syncEngine.ts` kiedy synchronizować + stan dla UI · `supabase/schema.sql`
+- `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń
 - `src/pages/` ekrany · `tools/eksport_historii.py` import ze starego silnika
 - [docs/vision-board.html](docs/vision-board.html) — wizja ekranów i mapowanie na MVP
 

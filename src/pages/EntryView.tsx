@@ -1,14 +1,20 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import { db, type SetRow } from '../db'
-import { EVENTS, checkSet, doneSets, fmtNum, fmtSets, parseNum, sessionLabel } from '../logic'
+import { db, type ExerciseMode, type SetRow } from '../db'
+import { EVENTS, checkSet, doneSets, fmtNum, fmtSet, fmtSets, parseNum, sessionLabel } from '../logic'
 import { go, useWakeLock } from '../ui'
 
-interface Row { reps: string; kg: string }
+interface Row { reps: string; kg: string; assist: string }
 
-const toRow = (s: SetRow): Row => ({ reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg) })
-const toSet = (r: Row): SetRow => ({ reps: parseNum(r.reps), kg: parseNum(r.kg) })
+const EMPTY: Row = { reps: '', kg: '', assist: '' }
+const toRow = (s: SetRow): Row => ({ reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg), assist: s.assist ?? '' })
+/** Sposób zapisu z biblioteki decyduje, co trafia do serii (kontrakt trener.exercise/1, E4). */
+const toSet = (r: Row, mode: ExerciseMode): SetRow => ({
+  reps: parseNum(r.reps),
+  kg: mode === 'assist' ? null : parseNum(r.kg),
+  assist: mode === 'assist' && r.assist.trim() ? r.assist.trim() : null,
+})
 
 export default function EntryView({ sessionId, entryId }: { sessionId: string; entryId: string }) {
   const entry = useLiveQuery(() => db.entries.get(entryId), [entryId])
@@ -42,7 +48,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     inited.current = entry.id
     const n = Math.max(entry.sets.length, prev ? doneSets(prev.sets).length : 0, planned?.sets ?? 0, 1)
     const r = entry.sets.map(toRow)
-    while (r.length < n) r.push({ reps: '', kg: '' })
+    while (r.length < n) r.push({ ...EMPTY })
     setRows(r)
     setNote(entry.note)
     setText(entry.text ?? '')
@@ -50,12 +56,13 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
 
   if (!entry || !session || rows === null) return null
 
+  const mode: ExerciseMode = exercise?.mode ?? 'weight'
   const prevSets = prev ? doneSets(prev.sets) : []
   const ph = (i: number) => prevSets[i] ?? prevSets[prevSets.length - 1]
 
   const save = (next: Row[]) => {
     setRows(next)
-    data.updateEntry(entry.id, { sets: next.map(toSet) })
+    data.updateEntry(entry.id, { sets: next.map((r) => toSet(r, mode)) })
   }
   const edit = (i: number, field: keyof Row, value: string) => {
     const next = rows.map((r, j) => (j === i ? { ...r, [field]: value } : r))
@@ -66,7 +73,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     const p = ph(i)
     if (p) save(rows.map((r, j) => (j === i ? toRow(p) : r)))
   }
-  const clearRow = (i: number) => save(rows.map((r, j) => (j === i ? { reps: '', kg: '' } : r)))
+  const clearRow = (i: number) => save(rows.map((r, j) => (j === i ? { ...EMPTY } : r)))
   const correct = (i: number, kg: number) => save(rows.map((r, j) => (j === i ? { ...r, kg: fmtNum(kg) } : r)))
 
   const setVariant = (v: string | null) => data.updateEntry(entry.id, { variant: v })
@@ -102,8 +109,13 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
       {entry.swappedFrom && <div className="sub">zamiast: {entry.swappedFrom}</div>}
       <div className="prev">
         {prev ? `poprzednio (${prevSession ? sessionLabel(prevSession) : '—'}): ${fmtSets(prev.sets)}${prev.variant ? ` · ${prev.variant}` : ''}` : 'pierwszy raz'}
-        {planned && (planned.sets || planned.reps) ? ` · plan: ${planned.sets ?? ''}${planned.sets && planned.reps ? ' × ' : ''}${planned.reps ?? ''}` : ''}
+        {planned && (planned.sets || planned.reps || planned.load)
+          ? ` · plan: ${planned.sets ?? ''}${planned.sets && planned.reps ? ' × ' : ''}${planned.reps ?? ''}${planned.load ? `${planned.sets || planned.reps ? ' · ' : ''}${planned.load}` : ''}`
+          : ''}
       </div>
+      {(planned?.note || exercise?.note) && (
+        <div className="exnote">{[planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>
+      )}
 
       <div className="seg" style={{ alignSelf: 'flex-start' }}>
         <button className={!textMode ? 'on' : ''} onClick={() => setMode('sets')}>serie</button>
@@ -118,21 +130,28 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
         </div>
       ) : (<>
       <div className="sets" style={{ marginTop: 8 }}>
-        <span className="h">#</span><span className="h">powt.</span><span className="h">kg</span><span className="h">poprz.</span><span />
+        <span className="h">#</span><span className="h">powt.</span>
+        <span className="h">{mode === 'assist' ? 'guma' : mode === 'bodyweight' ? '+kg' : 'kg'}</span><span className="h">poprz.</span><span />
         {rows.map((r, i) => {
           const p = ph(i)
           const live = entry.sets[i]
           const sus = live?.flag === 'suspect' && !dismissed.has(i)
           const chk = sus ? checkSet(live, i, prev?.sets ?? null) : null
-          const filled = r.reps !== '' || r.kg !== ''
+          const filled = r.reps !== '' || r.kg !== '' || r.assist !== ''
           return (
             <Fragment key={i}>
               <span className="sub">{i + 1}</span>
               <input className="num" inputMode="numeric" enterKeyHint="next" aria-label={`Seria ${i + 1}, powtórzenia`}
                 placeholder={p?.reps != null ? String(p.reps) : ''} value={r.reps} onChange={(e) => edit(i, 'reps', e.target.value)} />
-              <input className={`num ${live?.flag === 'suspect' ? 'warnb' : ''}`} inputMode="decimal" enterKeyHint="next" aria-label={`Seria ${i + 1}, kilogramy`}
-                placeholder={p ? (p.kg === null ? '—' : fmtNum(p.kg)) : ''} value={r.kg} onChange={(e) => edit(i, 'kg', e.target.value)} />
-              <span className="prev">{p ? (p.kg === null ? `${p.reps}` : `${p.reps}×${fmtNum(p.kg)}`) : ''}</span>
+              {mode === 'assist' ? (
+                <input className="num txt" list="assist-values" enterKeyHint="next" aria-label={`Seria ${i + 1}, wspomaganie`}
+                  placeholder={p?.assist ?? 'np. czerwona'} value={r.assist} onChange={(e) => edit(i, 'assist', e.target.value)} />
+              ) : (
+                <input className={`num ${live?.flag === 'suspect' ? 'warnb' : ''}`} inputMode="decimal" enterKeyHint="next"
+                  aria-label={`Seria ${i + 1}, ${mode === 'bodyweight' ? 'dodatkowe kilogramy' : 'kilogramy'}`}
+                  placeholder={p ? (p.kg === null ? '—' : fmtNum(p.kg)) : mode === 'bodyweight' ? '—' : ''} value={r.kg} onChange={(e) => edit(i, 'kg', e.target.value)} />
+              )}
+              <span className="prev">{p ? fmtSet(p) : ''}</span>
               {filled ? (
                 <button className="iconbtn" aria-label="Wyczyść serię" onClick={() => clearRow(i)}>×</button>
               ) : p ? (
@@ -154,7 +173,8 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
           )
         })}
       </div>
-      <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setRows([...rows, { reps: '', kg: '' }])}>+ seria</button>
+      {mode === 'assist' && <datalist id="assist-values">{[...new Set(prevSets.map((x) => x.assist).filter(Boolean))].map((v) => <option key={v!} value={v!} />)}</datalist>}
+      <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setRows([...rows, { ...EMPTY }])}>+ seria</button>
       </>)}
 
       <div className="panel stack">

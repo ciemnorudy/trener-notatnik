@@ -190,10 +190,10 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
   const out: ContractProgram[] = []
   for (const [id, versions] of lineages) {
     versions.sort((a, b) => a.version - b.version)
-    const active = versions.some((v) => v.supersededAt === null)
     const first = versions[0]
-    const last = versions[versions.length - 1]
     versions.forEach((p, i) => {
+      // Status w tej wersji (brak = aktywny: dane sprzed wielu planów)
+      const archived = p.status === 'archived'
       out.push({
         schema: 'trener.program/1',
         id,
@@ -201,9 +201,9 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
         rev: i + 1,
         updated_at: p.createdAt,
         name: p.name,
-        status: active ? 'active' : 'archived',
+        status: archived ? 'archived' : 'active',
         active_from: first.createdAt.slice(0, 10),
-        active_to: active ? null : (last.supersededAt?.slice(0, 10) ?? null),
+        active_to: archived ? p.createdAt.slice(0, 10) : null,
         note: blank(p.reason),
         days: p.days.map((d, di) => ({
           order: di,
@@ -211,16 +211,16 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
           name: null,
           exercises: d.items.map((it, ii) => {
             const r = parseReps(it.reps)
-            const has = it.sets != null || blank(it.reps)
+            const has = it.sets != null || blank(it.reps) || blank(it.load)
             return {
               order: ii,
               exercise_id: it.exerciseId,
               name: names.get(it.exerciseId)?.name ?? it.exerciseId,
-              default_variant: null,
+              default_variant: blank(it.variant),
               prescription: has
-                ? { sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: null, text: blank(it.reps) }
+                ? { sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: blank(it.load), text: blank(it.reps) }
                 : null,
-              note: null,
+              note: blank(it.note),
             }
           }),
         })),
@@ -310,7 +310,59 @@ export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string)
         .map((it) => {
           const p = it.prescription
           const reps = p?.text ?? (p?.reps_min != null ? (p.reps_min === p.reps_max ? String(p.reps_min) : `${p.reps_min}–${p.reps_max}`) : null)
-          return { exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps }
+          return {
+            exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps,
+            load: p?.load ?? null, variant: it.default_variant ?? null, note: it.note ?? null,
+          }
         }),
     }))
+}
+
+// ---------- ćwiczenia: trener.exercise/1 ----------
+
+export interface ContractExerciseDoc {
+  schema: 'trener.exercise/1'
+  id: string
+  user_id: string
+  rev: number
+  updated_at: string
+  device_id: string
+  name: string
+  aliases: string[]
+  mode: 'weight' | 'bodyweight' | 'assist'
+  default_variant: string | null
+  note: string | null
+  status: 'active' | 'archived'
+}
+
+export function toContractExerciseDoc(e: Exercise, who: Identity): ContractExerciseDoc {
+  return {
+    schema: 'trener.exercise/1',
+    id: e.id,
+    user_id: who.userId,
+    rev: e.rev ?? 1,
+    updated_at: e.updatedAt,
+    device_id: who.deviceId,
+    name: e.name,
+    aliases: e.aliases ?? [],
+    mode: e.mode ?? 'weight',
+    default_variant: blank(e.defaultVariant),
+    note: blank(e.note),
+    status: e.archivedAt ? 'archived' : 'active',
+  }
+}
+
+export function fromContractExerciseDoc(doc: ContractExerciseDoc, local: Exercise | undefined): Exercise {
+  return {
+    id: doc.id,
+    name: doc.name,
+    createdAt: local?.createdAt ?? doc.updated_at,
+    updatedAt: doc.updated_at,
+    mode: doc.mode,
+    defaultVariant: doc.default_variant,
+    note: doc.note,
+    aliases: doc.aliases ?? [],
+    archivedAt: doc.status === 'archived' ? (local?.archivedAt ?? doc.updated_at) : null,
+    rev: doc.rev,
+  }
 }

@@ -26,17 +26,26 @@ export function doneSets(sets: SetRow[]): SetRow[] {
   return sets.filter((s) => s.reps !== null && s.reps > 0)
 }
 
-/** „5/4/4 × 107” · „6/6/6 powt.” · „4×28, 6×26, 6×26” */
+/** Jedna seria: „5×107” · „8 (czerwona guma)” · „12”. */
+export function fmtSet(s: SetRow): string {
+  if (s.kg !== null) return `${s.reps}×${fmtNum(s.kg)}`
+  return s.assist ? `${s.reps} (${s.assist})` : `${s.reps}`
+}
+
+/** „5/4/4 × 107” · „6/6/6 powt.” · „8/8/6 · czerwona guma” · „4×28, 6×26, 6×26” */
 export function fmtSets(sets: SetRow[]): string {
   const done = doneSets(sets)
   if (!done.length) return ''
   const kgs = new Set(done.map((s) => s.kg))
+  const assists = new Set(done.map((s) => s.assist ?? null))
   const reps = done.map((s) => s.reps).join('/')
-  if (kgs.size === 1) {
+  if (kgs.size === 1 && assists.size === 1) {
     const kg = done[0].kg
-    return kg === null ? `${reps} powt.` : `${reps} × ${fmtNum(kg)}`
+    const as = done[0].assist
+    if (kg !== null) return `${reps} × ${fmtNum(kg)}`
+    return as ? `${reps} · ${as}` : `${reps} powt.`
   }
-  return done.map((s) => (s.kg === null ? `${s.reps}` : `${s.reps}×${fmtNum(s.kg)}`)).join(', ')
+  return done.map(fmtSet).join(', ')
 }
 
 export interface Check {
@@ -136,3 +145,12 @@ export function slug(text: string): string {
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '')
 }
+
+/** Polska odmiana liczebnika: plural(2, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń') → „2 ćwiczenia”. */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const d = n % 10
+  const t = n % 100
+  const w = n === 1 ? one : d >= 2 && d <= 4 && (t < 12 || t > 14) ? few : many
+  return `${n} ${w}`
+}
+export const exercisesN = (n: number) => plural(n, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')

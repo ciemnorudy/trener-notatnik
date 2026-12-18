@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db } from '../db'
-import { fmtDate, sessionTitle } from '../logic'
+import { exercisesN, fmtDate, sessionTitle } from '../logic'
 import { go } from '../ui'
 import { useSyncState } from '../syncEngine'
 
@@ -49,8 +49,8 @@ export default function Start() {
       {!plan && (
         <div className="panel empty">
           <h2>Zacznij od planu</h2>
-          <p>Dni treningowe i ćwiczenia. Na sali nie wpisujesz już nazw.</p>
-          <a className="btn primary" href="#/plan">Utwórz plan</a>
+          <p>Treningi (A, B, C…) i ćwiczenia w nich. Na sali nie wpisujesz już nazw.</p>
+          <a className="btn primary" href="#/plan/nowy">Utwórz plan</a>
           <p className="sub" style={{ marginTop: 18 }}>
             Masz kopię albo import historii? <a href="#/ustawienia">Wczytaj plik w Ustawieniach</a>.
           </p>
@@ -67,7 +67,7 @@ export default function Start() {
             <button key={d.id} className={`big ${d.id === next ? 'primary' : ''}`} onClick={() => start(d.id)}>
               <div className="k">{d.name}</div>
               <div className="d">
-                {d.items.length} ćwiczeń{d.items.length ? ' · ' + names(d.items.map((i) => i.exerciseId)) : ''}
+                {exercisesN(d.items.length)}{d.items.length ? ' · ' + names(d.items.map((i) => i.exerciseId)) : ''}
               </div>
             </button>
           ))}

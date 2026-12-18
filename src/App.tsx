@@ -5,7 +5,9 @@ import Start from './pages/Start'
 import SessionView from './pages/SessionView'
 import EntryView from './pages/EntryView'
 import History from './pages/History'
-import PlanEditor from './pages/PlanEditor'
+import Plans from './pages/Plans'
+import PlanEdit from './pages/PlanEdit'
+import Exercises from './pages/Exercises'
 import Inbox from './pages/Inbox'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
@@ -33,7 +35,9 @@ export default function App() {
   if (top === 's' && route[1] && route[2] === 'e' && route[3]) page = <EntryView sessionId={route[1]} entryId={route[3]} />
   else if (top === 's' && route[1]) page = <SessionView id={route[1]} />
   else if (top === 'historia') page = <History />
-  else if (top === 'plan') page = <PlanEditor />
+  else if (top === 'plan' && route[1] === 'cwiczenia') page = <Exercises />
+  else if (top === 'plan' && route[1]) page = <PlanEdit key={route[1]} id={route[1]} />
+  else if (top === 'plan') page = <Plans />
   else if (top === 'uwaga') page = <Inbox />
   else if (top === 'ustawienia') page = <Settings />
   else if (top === 'konto') page = <Login />

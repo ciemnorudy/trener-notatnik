@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Entry, type Session } from '../db'
-import { doneSets, fmtDate, fmtSets, minutes, sessionLabel } from '../logic'
+import { doneSets, fmtDate, fmtSets, minutes, sessionLabel, exercisesN } from '../logic'
 import { go, useSetting } from '../ui'
 
 export default function History() {
@@ -49,7 +49,7 @@ function List({ sessions, bySession }: { sessions: Session[]; bySession: Map<str
               <span className="sub">{!s.endedAt && s.source === 'app' ? 'w trakcie' : minutes(s) !== null ? `${minutes(s)} min` : s.source === 'import' ? 'import' : ''}</span>
             </div>
             <div className="prev">
-              {es.length} ćwiczeń · {nSets} serii{notes ? ` · ${notes} notatki` : ''}{sus ? ' · wymaga uwagi' : ''}
+              {exercisesN(es.length)} · {nSets} serii{notes ? ` · ${notes} notatki` : ''}{sus ? ' · wymaga uwagi' : ''}
             </div>
           </button>
         )

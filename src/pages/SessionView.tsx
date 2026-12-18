@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db } from '../db'
-import { doneSets, fmtSets, fmtTime, minutes, sessionLabel, suspectCount } from '../logic'
+import { doneSets, fmtSets, fmtTime, minutes, sessionLabel, suspectCount, exercisesN } from '../logic'
 import { go, useToast, useWakeLock } from '../ui'
 
 export default function SessionView({ id }: { id: string }) {
@@ -65,7 +65,7 @@ export default function SessionView({ id }: { id: string }) {
         {sessionLabel(session)}
         {session.startedAt && ` · start ${fmtTime(session.startedAt)}`}
         {session.endedAt && session.startedAt && ` · koniec ${fmtTime(session.endedAt)}`}
-        {' · '}{done.length} z {entries.length} ćwiczeń · {nSets} serii
+        {' · '}{done.length} z {exercisesN(entries.length)} · {nSets} serii
       </div>
 
       {!open && session.source === 'app' && (

@@ -70,6 +70,41 @@ revoke all on public.session_revisions, public.program_revisions, public.session
 grant select, insert on public.session_revisions, public.program_revisions to authenticated;
 grant select on public.session_latest to authenticated;
 
+-- ---------- ćwiczenia: trener.exercise/1 (dodane 2026-12-18) ----------
+create table if not exists public.exercise_revisions (
+  user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  id          text        not null,
+  rev         integer     not null check (rev >= 1),
+  device_id   text        not null,
+  doc         jsonb       not null,
+  received_at timestamptz not null default now(),
+  primary key (user_id, id, rev),
+  constraint exercise_doc_matches check (
+    doc ->> 'schema' = 'trener.exercise/1'
+    and doc ->> 'id' = id
+    and (doc ->> 'rev')::int = rev
+    and doc ->> 'user_id' = user_id::text
+  )
+);
+create index if not exists exercise_revisions_received on public.exercise_revisions (user_id, received_at);
+
+alter table public.exercise_revisions enable row level security;
+drop policy if exists "ćwiczenia: odczyt własnych" on public.exercise_revisions;
+create policy "ćwiczenia: odczyt własnych" on public.exercise_revisions
+  for select to authenticated using (user_id = auth.uid());
+drop policy if exists "ćwiczenia: dopisywanie własnych" on public.exercise_revisions;
+create policy "ćwiczenia: dopisywanie własnych" on public.exercise_revisions
+  for insert to authenticated with check (user_id = auth.uid());
+
+create or replace view public.exercise_latest with (security_invoker = true) as
+  select distinct on (user_id, id) user_id, id, rev, device_id, doc, received_at
+  from public.exercise_revisions
+  order by user_id, id, rev desc;
+
+revoke all on public.exercise_revisions, public.exercise_latest from anon, authenticated;
+grant select, insert on public.exercise_revisions to authenticated;
+grant select on public.exercise_latest to authenticated;
+
 -- ---------- zakładanie kont: tylko z kodem zaproszenia ----------
 -- Rejestracja jest włączona (Authentication → Sign In / Providers), potwierdzanie e-mailem wyłączone.
 -- Aplikacja wysyła kod w metadanych (options.data.invite); bez ważnego kodu serwer odrzuca założenie konta.

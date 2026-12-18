@@ -1,7 +1,7 @@
-import { db, type Entry, type Plan, type Session } from './db'
+import { db, type Entry, type Exercise, type Plan, type Session } from './db'
 import {
-  fromContractDays, fromContractSession, toContractPrograms, toContractSession,
-  type ContractProgram, type ContractSession,
+  fromContractDays, fromContractExerciseDoc, fromContractSession, toContractExerciseDoc, toContractPrograms, toContractSession,
+  type ContractExerciseDoc, type ContractProgram, type ContractSession,
 } from './contract'
 import { exerciseMap, getSetting, identity, previousEntry, setSetting, device } from './data'
 import { applyChecks, now, uid } from './logic'
@@ -35,17 +35,24 @@ export interface Remote {
   programRevisions(id: string): Promise<ContractProgram[]>
   /** Wszystkie rewizje programów, received_at > since, rosnąco. */
   pullPrograms(since: string | null): Promise<Pulled<ContractProgram>[]>
+  /** Ćwiczenia (trener.exercise/1): jak sesje — zwraca id konfliktów. */
+  insertExercises(docs: ContractExerciseDoc[]): Promise<string[]>
+  latestExercise(id: string): Promise<ContractExerciseDoc | null>
+  /** Najnowsza rewizja każdego ćwiczenia, received_at > since, rosnąco. */
+  pullExercises(since: string | null): Promise<Pulled<ContractExerciseDoc>[]>
 }
 
-export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number }
+export interface SyncResult { pushed: number; pulled: number; conflicts: number; programs: number; exercises: number }
 
 const K = {
   owner: 'sync:user',
   cursorS: 'sync:cursorS',
   cursorP: 'sync:cursorP',
+  cursorE: 'sync:cursorE',
   last: 'sync:last',
   s: (id: string) => `sync:s:${id}`,
   p: (id: string) => `sync:p:${id}`,
+  e: (id: string) => `sync:e:${id}`,
 }
 const OVERLAP_MS = 2 * 60 * 1000            // zakładka kursora: transakcje mogą kończyć się nie po kolei
 
@@ -60,9 +67,14 @@ function back(iso: string): string {
 /** Czy wszystko z tego urządzenia jest na serwerze (licznik do statusu). */
 export async function pendingCount(): Promise<number> {
   if (!(await getSetting<string | null>(K.owner, null))) return 0
-  const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt)
-  const map = new Map((await db.settings.where('key').startsWith('sync:s:').toArray()).map((r) => [r.key, r.value as number]))
-  return sessions.filter((s) => (s.rev ?? 1) > (map.get(K.s(s.id)) ?? 0)).length
+  const map = new Map((await db.settings.where('key').startsWith('sync:').toArray()).map((r) => [r.key, r.value as number]))
+  const done = (k: string) => map.get(k) ?? 0
+  const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt && (s.rev ?? 1) > done(K.s(s.id))).length
+  const exercises = (await db.exercises.toArray()).filter((e) => (e.rev ?? 1) > done(K.e(e.id))).length
+  const versions = new Map<string, number>()
+  for (const p of await db.plans.toArray()) versions.set(p.lineageId ?? p.id, (versions.get(p.lineageId ?? p.id) ?? 0) + 1)
+  const plans = [...versions].filter(([id, n]) => n > done(K.p(id))).length
+  return sessions + exercises + plans
 }
 
 export class AccountMismatch extends Error {}
@@ -78,9 +90,11 @@ export async function syncNow(remote: Remote): Promise<SyncResult> {
     await setSetting(K.owner, userId)
     await setSetting('userId', userId)                // tożsamość w dokumentach kontraktu
   }
-  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0 }
+  const res: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, programs: 0, exercises: 0 }
+  await pushExercises(remote, res)
   await pushPrograms(remote, res)
   await pushSessions(remote, res)
+  await pullExercises(remote, res)
   await pullPrograms(remote, res)
   await pullSessions(remote, res)
   await setSetting(K.last, now())
@@ -88,6 +102,44 @@ export async function syncNow(remote: Remote): Promise<SyncResult> {
 }
 
 // ---------- wysyłka ----------
+
+/** E6: przy konflikcie wyższy rev wygrywa; serwer z wyższym rev wygrywa z urządzeniem (np. świeży import). */
+async function pushExercises(remote: Remote, res: SyncResult) {
+  const who = await identity()
+  const todo: ContractExerciseDoc[] = []
+  for (const e of await db.exercises.toArray()) if ((e.rev ?? 1) > (await synced(K.e(e.id)))) todo.push(toContractExerciseDoc(e, who))
+  if (!todo.length) return
+  const conflicts = new Set(await remote.insertExercises(todo))
+  for (const doc of todo) {
+    let rev = doc.rev
+    if (conflicts.has(doc.id)) {
+      const server = await remote.latestExercise(doc.id)
+      if (server && same(server, doc)) {
+        rev = Math.max(server.rev, doc.rev)
+        await db.exercises.update(doc.id, { rev })
+      } else if (server && server.rev > doc.rev) {
+        await putExercise(server)
+        rev = server.rev
+        res.exercises++
+        await setSetting(K.e(doc.id), rev)
+        continue
+      } else {
+        rev = (server?.rev ?? doc.rev) + 1
+        await remote.insertExercises([{ ...doc, rev }])
+        await db.exercises.update(doc.id, { rev })
+        await db.changes.add({ at: now(), entity: 'exercise', entityId: doc.id, before: { rev: doc.rev }, after: { rev },
+          device: device(), reason: 'konflikt synchronizacji: zachowano ustawienia z tego urządzenia, wersja z innego jest w historii serwera' })
+        res.conflicts++
+      }
+    }
+    await setSetting(K.e(doc.id), rev)
+    res.exercises++
+  }
+}
+
+async function putExercise(doc: ContractExerciseDoc) {
+  await db.exercises.put(fromContractExerciseDoc(doc, await db.exercises.get(doc.id)))
+}
 
 async function pushPrograms(remote: Remote, res: SyncResult) {
   const who = await identity()
@@ -166,6 +218,23 @@ function stable(v: unknown): string {
 
 // ---------- pobieranie ----------
 
+async function pullExercises(remote: Remote, res: SyncResult) {
+  const since = await getSetting<string | null>(K.cursorE, null)
+  const rows = await remote.pullExercises(since ? back(since) : null)
+  let cursor = since
+  for (const { doc, received_at } of rows) {
+    if (!cursor || received_at > cursor) cursor = received_at
+    const done = await synced(K.e(doc.id))
+    if (doc.rev <= done) continue
+    const local = await db.exercises.get(doc.id)
+    if (local && (local.rev ?? 1) > done) continue                  // lokalne niewysłane zmiany mają pierwszeństwo
+    await putExercise(doc)
+    await setSetting(K.e(doc.id), doc.rev)
+    res.exercises++
+  }
+  if (cursor) await setSetting(K.cursorE, cursor)
+}
+
 async function pullPrograms(remote: Remote, res: SyncResult) {
   const since = await getSetting<string | null>(K.cursorP, null)
   const rows = await remote.pullPrograms(since ? back(since) : null)
@@ -185,19 +254,20 @@ async function applyProgram(doc: ContractProgram) {
   const all = await db.plans.toArray()
   const lineage = all.filter((p) => (p.lineageId ?? p.id) === doc.id).sort((a, b) => b.version - a.version)
   const days = fromContractDays(doc, (label) => lineage.flatMap((p) => p.days).find((d) => d.name === label)?.id ?? uid())
-  const active = doc.status === 'active'
+  // nowa wersja tego planu; inne plany zmieniają status własnymi rewizjami
   const plan: Plan = {
     id: uid(),
     lineageId: doc.id,
     name: doc.name,
-    version: Math.max(0, ...all.map((p) => p.version)) + 1,
+    version: (lineage[0]?.version ?? 0) + 1,
     days,
     createdAt: doc.updated_at,
-    supersededAt: active ? null : doc.updated_at,
+    supersededAt: null,
     reason: doc.note ?? undefined,
+    status: doc.status,
   }
   await db.transaction('rw', db.plans, async () => {
-    if (active) for (const p of all.filter((x) => x.supersededAt === null)) await db.plans.update(p.id, { supersededAt: doc.updated_at })
+    for (const p of lineage.filter((x) => x.supersededAt === null)) await db.plans.update(p.id, { supersededAt: doc.updated_at })
     await db.plans.add(plan)
   })
 }
@@ -207,7 +277,7 @@ async function ensureExercises(list: { id: string | null; name: string }[]) {
   for (const x of list) {
     const id = x.id ?? x.name
     if (!have.has(id)) {
-      const ex = { id, name: x.name, createdAt: now(), updatedAt: now() }
+      const ex: Exercise = { id, name: x.name, createdAt: now(), updatedAt: now(), mode: 'weight', rev: 1 }
       await db.exercises.put(ex)
       have.set(id, ex)
     }

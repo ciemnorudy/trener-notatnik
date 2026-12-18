@@ -3,12 +3,13 @@ import { db, useDatabase } from './db'
 import * as data from './data'
 import { fmtSets } from './logic'
 import { AccountMismatch, pendingCount, syncNow, type Pulled, type Remote } from './sync'
-import type { ContractProgram, ContractSession } from './contract'
+import type { ContractExerciseDoc, ContractProgram, ContractSession } from './contract'
 
 /** Serwer w pamięci zachowujący się jak tabele *_revisions: tylko dopisywanie, klucz (user, id, rev). */
 class MemoryServer {
   sessions: { user: string; doc: ContractSession; at: string }[] = []
   programs: { user: string; doc: ContractProgram; at: string }[] = []
+  exercises: { user: string; doc: ContractExerciseDoc; at: string }[] = []
   clock = 0
   tick() { return new Date(Date.UTC(2026, 11, 18, 12, 0, 0, ++this.clock * 1000)).toISOString() }
   remote(user: string | null): Remote {
@@ -42,6 +43,24 @@ class MemoryServer {
           else srv.programs.push({ user: user!, doc: structuredClone(d), at: srv.tick() })
         }
         return conflicts
+      },
+      async insertExercises(docs) {
+        const conflicts: string[] = []
+        for (const d of docs) {
+          if (srv.exercises.some((r) => r.user === user && r.doc.id === d.id && r.doc.rev === d.rev)) conflicts.push(d.id)
+          else srv.exercises.push({ user: user!, doc: structuredClone(d), at: srv.tick() })
+        }
+        return conflicts
+      },
+      async latestExercise(id) {
+        const all = srv.exercises.filter((r) => r.user === user && r.doc.id === id).sort((a, b) => b.doc.rev - a.doc.rev)
+        return all[0] ? structuredClone(all[0].doc) : null
+      },
+      async pullExercises(since) {
+        const latest = new Map<string, (typeof srv.exercises)[number]>()
+        for (const r of srv.exercises.filter((x) => x.user === user)) if (!latest.has(r.doc.id) || latest.get(r.doc.id)!.doc.rev < r.doc.rev) latest.set(r.doc.id, r)
+        return [...latest.values()].filter((r) => !since || r.at > since).sort((a, b) => a.at.localeCompare(b.at))
+          .map((r) => ({ doc: structuredClone(r.doc), received_at: r.at }))
       },
       async programRevisions(id) { return srv.programs.filter((r) => r.user === user && r.doc.id === id).map((r) => structuredClone(r.doc)) },
       async pullPrograms(since) {
@@ -212,6 +231,66 @@ describe('synchronizacja', () => {
     expect(r).toMatchObject({ conflicts: 0 })
     expect(await pendingCount()).toBe(0)
     expect((await db.changes.toArray()).filter((c) => c.reason?.startsWith('konflikt'))).toHaveLength(0)
+  })
+
+  it('ustawienia ćwiczenia z komputera trafiają na telefon; świeży import nie nadpisuje ich', async () => {
+    const srv = new MemoryServer()
+    const d = devices()
+    d.desk()
+    const ex = await data.ensureExercise('Podciąganie')
+    await syncNow(srv.remote('u1'))
+    await data.saveExercise(ex.id, { name: 'Podciąganie', mode: 'assist', defaultVariant: null, note: 'pełny zwis' })
+    await syncNow(srv.remote('u1'))
+
+    d.phone()
+    await data.ensureExercise('Podciąganie')                       // np. z importu: rev 1, domyślne ustawienia
+    const r = await syncNow(srv.remote('u1'))
+    expect(r.conflicts).toBe(0)
+    const got = (await db.exercises.get(ex.id))!
+    expect([got.mode, got.note, got.rev]).toEqual(['assist', 'pełny zwis', 2])
+    expect(await pendingCount()).toBe(0)
+  })
+
+  it('zmiana ćwiczenia na obu urządzeniach offline: wygrywa wysłana później, przegrana zostaje na serwerze', async () => {
+    const srv = new MemoryServer()
+    const d = devices()
+    d.desk()
+    const ex = await data.ensureExercise('Wiosłowanie')
+    await syncNow(srv.remote('u1'))
+    d.phone()
+    await syncNow(srv.remote('u1'))
+    await data.saveExercise(ex.id, { name: 'Wiosłowanie', mode: 'weight', defaultVariant: 'Hantla', note: null })
+    d.desk()
+    await data.saveExercise(ex.id, { name: 'Wiosłowanie', mode: 'weight', defaultVariant: 'Sztanga', note: null })
+    await syncNow(srv.remote('u1'))
+    d.phone()
+    const r = await syncNow(srv.remote('u1'))
+    expect(r.conflicts).toBe(1)
+    d.desk()
+    await syncNow(srv.remote('u1'))
+    expect((await db.exercises.get(ex.id))!.defaultVariant).toBe('Hantla')
+    expect(srv.exercises.map((x) => x.doc.default_variant)).toContain('Sztanga')
+  })
+
+  it('aktywacja innego planu na komputerze zmienia aktywny plan na telefonie', async () => {
+    const srv = new MemoryServer()
+    const d = devices()
+    d.desk()
+    const sq = await data.ensureExercise('Przysiad')
+    await data.savePlan('Masa', [{ ...data.newDay('A'), items: [{ exerciseId: sq.id, load: '100' }] }], undefined, null)
+    const cut = await data.savePlan('Cięcie', [{ ...data.newDay('A'), items: [] }, { ...data.newDay('B'), items: [] }], undefined, null)
+    await syncNow(srv.remote('u1'))
+    d.phone()
+    await syncNow(srv.remote('u1'))
+    expect((await data.currentPlan())!.name).toBe('Masa')
+    expect((await data.currentPlan())!.days[0].items[0].load).toBe('100')
+    d.desk()
+    await data.activatePlan(cut.lineageId!)
+    await syncNow(srv.remote('u1'))
+    d.phone()
+    await syncNow(srv.remote('u1'))
+    expect((await data.currentPlan())!.name).toBe('Cięcie')
+    expect((await data.latestPlans()).length).toBe(2)
   })
 
   it('usunięta sesja nie jest wysyłana i nie wraca z serwera', async () => {
