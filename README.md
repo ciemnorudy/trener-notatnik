@@ -3,8 +3,9 @@
 Notatnik treningowy: przeglądarka na komputerze + wersja mobilna (PWA) do zapisu na sali.
 Budowany od zera. Wszystko poza tym folderem (stary silnik `trener/`, skille, `docs/`) to **tylko materiał źródłowy**.
 
-## Stan: iteracja 1 (2026-12-18)
-Działa offline, dane w urządzeniu (IndexedDB). **Bez chmury i bez kont** — kopią jest eksport JSON.
+## Stan: iteracja 2 (2026-12-18)
+Działa offline, dane najpierw w urządzeniu (IndexedDB). **Konto jest opcjonalne:** po zalogowaniu (Ustawienia → Konto
+i synchronizacja) telefon i komputer mają te same dane; bez konta wszystko działa tylko lokalnie.
 
 | MVP z discovery | Iteracja 1 |
 |---|---|
@@ -14,7 +15,7 @@ Działa offline, dane w urządzeniu (IndexedDB). **Bez chmury i bez kont** — k
 | 4. Sygnał, nie blokada | ✓ skok > ×1,3, > 300 kg, > 50 powt.; skrzynka „Wymaga uwagi” |
 | 5. Poprzednia sesja widoczna | ✓ przy ćwiczeniu + widok arkusza |
 | 6. Nic wymuszone | ✓ bez odklikiwania, kolejność dowolna |
-| 7. Offline-first | ✓ zapis lokalny; synchronizacja — iteracja 2 |
+| 7. Offline-first | ✓ zapis lokalny, synchronizacja w tle po odzyskaniu sieci |
 
 **Kontrakty (2026-12-18):** eksport „Format wymiany” w Ustawieniach daje dokumenty zgodne z `../docs/contracts/`
 (`trener.session/1`, `trener.program/1`); test `src/contract.test.ts` waliduje je schematem. Model wewnętrzny może się różnić,
@@ -40,14 +41,37 @@ py app/tools/eksport_historii.py   # → app/tools/historia.json (poza gitem, to
 ```
 W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory deterministyczne), nie dubluje.
 
+## Synchronizacja (iteracja 2)
+Serwer: Supabase (darmowy plan). Na serwer trafiają **wyłącznie dokumenty kontraktu** (`trener.session/1`, `trener.program/1`).
+- Tabele `session_revisions` / `program_revisions` tylko dopisują (bez UPDATE/DELETE) — każda wersja zostaje.
+  RLS: każde konto widzi tylko swoje wiersze. Schemat: `supabase/schema.sql`.
+- Wysyłka: sesje z lokalnym `rev` > ostatnio wysłanego. Konflikt (ten sam `rev` z dwóch urządzeń): przy tej samej treści
+  nic się nie dzieje; przy różnej wysyłane jest `rev = max+1` (K4: wygrywa wyższy), przegrana wersja zostaje na serwerze,
+  a w historii zmian pojawia się wpis.
+- Pobieranie: najnowsze rewizje z widoku `session_latest`; lokalne niewysłane zmiany mają pierwszeństwo.
+  Ostrzeżenia o podejrzanych seriach każde urządzenie liczy samo (K13); „tak było naprawdę” zostaje na urządzeniu.
+- Kiedy: start, powrót do aplikacji, odzyskanie sieci, co 2 min, kilka sekund po zmianie (w trakcie sesji co ~20 s), przycisk.
+- Urządzenie z danymi jednego konta nie wyśle ich na inne (trzeba się zalogować tamtym kontem albo usunąć dane).
+- **Usunięcie sesji nie jest synchronizowane** — kontrakt v1 go nie opisuje (do decyzji: nowa wersja kontraktu).
+
+Konfiguracja (jednorazowo, właściciel):
+1. Utwórz projekt na supabase.com → SQL Editor → wklej i uruchom `supabase/schema.sql`.
+2. Authentication → Sign In / Providers: wyłącz „Allow new users to sign up”; Email zostaje włączony.
+3. Authentication → Users → Add user → e-mail + hasło, „Auto Confirm User” (po jednym na osobę).
+4. Project Settings → API: `Project URL` i klucz `anon public` (jawny z założenia — dane chroni logowanie + RLS).
+5. Lokalnie: `.env.local` z `VITE_SUPABASE_URL=…` i `VITE_SUPABASE_ANON_KEY=…`.
+   Publikacja: `gh variable set VITE_SUPABASE_URL` i `gh variable set VITE_SUPABASE_ANON_KEY` w repo, potem push.
+Bez tych zmiennych aplikacja buduje się normalnie i działa jak w iteracji 1 (sekcja konta mówi „brak serwera”).
+
 ## Następne iteracje (propozycja)
-2. Konta + synchronizacja (Supabase, izolacja per konto) — telefon i komputer na tych samych danych, kolega na swoim koncie.
 3. Poprawki z używania na sali.
 4. Agent AI (MCP) w trybie projekt → „tak” → zapis.
 
 ## Pliki
 - `src/db.ts` model danych · `src/data.ts` jedyne miejsce zapisu · `src/logic.ts` czyste funkcje (sygnały, formaty)
 - `src/contract.ts` mapowanie na kontrakty (format wymiany) · `src/contract.test.ts` walidacja schematami z `../docs/contracts/`
+- `src/sync.ts` reguły synchronizacji (interfejs `Remote`, testy na serwerze w pamięci: `src/sync.test.ts`)
+  · `src/remote.ts` Supabase · `src/syncEngine.ts` kiedy synchronizować + stan dla UI · `supabase/schema.sql`
 - `src/pages/` ekrany · `tools/eksport_historii.py` import ze starego silnika
 - [docs/vision-board.html](docs/vision-board.html) — wizja ekranów i mapowanie na MVP
 

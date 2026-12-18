@@ -8,6 +8,8 @@ import History from './pages/History'
 import PlanEditor from './pages/PlanEditor'
 import Inbox from './pages/Inbox'
 import Settings from './pages/Settings'
+import { useSyncEngine, useSyncState } from './syncEngine'
+import { syncLabel } from './pages/Account'
 
 const NAV = [
   { path: '', label: 'Trening', ico: '●' },
@@ -21,6 +23,8 @@ export default function App() {
   useTheme()
   const route = useRoute()
   const inboxCount = useLiveQuery(async () => (await data.inbox()).length, [], 0)
+  const pending = useSyncEngine()
+  const sync = useSyncState()
   const top = route[0] ?? ''
   const section = top === 's' ? '' : top
 
@@ -43,7 +47,7 @@ export default function App() {
             {n.path === 'uwaga' && inboxCount > 0 && <span className="badge">{inboxCount}</span>}
           </a>
         ))}
-        <div className="foot">Dane na tym urządzeniu · eksport w Ustawieniach</div>
+        <a className="foot" href="#/ustawienia">{syncLabel(sync, pending)}</a>
       </nav>
       <main>{page}</main>
       <nav className="tabbar" aria-label="Nawigacja">

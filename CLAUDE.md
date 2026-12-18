@@ -6,9 +6,10 @@ Zasady produktu (discovery, `../docs/discovery.md`): **notatnik, nie trener**. N
 odklikiwanie serii, oceny, nieproszone powiadomienia. Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
 
 Kod:
-- zapis do bazy wyłącznie przez `src/data.ts`; poprawka zakończonej sesji / decyzja w skrzynce / zmiana planu → wpis w `changes`;
+- zapis do bazy wyłącznie przez `src/data.ts` (wyjątek: `src/sync.ts` wstawia to, co przyszło z serwera); poprawka zakończonej sesji / decyzja w skrzynce / zmiana planu → wpis w `changes`;
   nic nie jest nadpisywane bez śladu (plan = nowa wersja, usunięcie = `deletedAt`);
-- rekordy z UUID i `updatedAt` (pod synchronizację z bazą w iteracji 2);
+- rekordy z UUID i `updatedAt`; synchronizacja: `src/sync.ts` (reguły, testowane na serwerze w pamięci),
+  `src/remote.ts` (Supabase), serwer tylko dopisuje rewizje (`supabase/schema.sql`) — nigdy UPDATE/DELETE;
 - **na zewnątrz tylko kontrakt:** eksport/synchronizacja przez `src/contract.ts`, zgodnie z `../docs/contracts/*.schema.json`
   (zaakceptowane przez właściciela); zmiana kontraktu = nowa wersja schematu, nie cicha zmiana mapowania;
 - każda zmiana sesji lub jej ćwiczeń podnosi `session.rev` (kontrakt K4) — przez `touchSession` w `data.ts`;

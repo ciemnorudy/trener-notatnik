@@ -4,6 +4,7 @@ import * as data from '../data'
 import { db } from '../db'
 import { fmtDate } from '../logic'
 import { download, useSetting, useToast } from '../ui'
+import Account from './Account'
 
 export default function Settings() {
   const [wake, setWake] = useSetting('wakeLock', true)
@@ -61,11 +62,13 @@ export default function Settings() {
         </div>
       </div>
 
+      <Account />
+
       <div className="panel stack">
         <h2 style={{ margin: 0 }}>Twoje dane</h2>
         <p className="sub" style={{ margin: 0 }}>
-          Na razie dane są tylko na tym urządzeniu ({counts?.sessions ?? 0} sesji, {counts?.changes ?? 0} wpisów w historii zmian).
-          Synchronizacja z bazą przyjdzie w następnej iteracji. Do tego czasu kopią jest eksport.
+          Na tym urządzeniu: {counts?.sessions ?? 0} sesji, {counts?.changes ?? 0} wpisów w historii zmian.
+          Eksport to Twoja kopia niezależna od serwera.
         </p>
         <div className="set">
           <span>Ostatni eksport<small>{lastExport ? fmtDate(lastExport, true) : 'jeszcze nie było'}</small></span>

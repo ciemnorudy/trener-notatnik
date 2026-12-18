@@ -1,4 +1,4 @@
-import type { Entry, Exercise, Plan, Session, SetRow } from './db'
+import type { Entry, Exercise, Plan, PlanDay, Session, SetRow } from './db'
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
@@ -150,6 +150,7 @@ export function toContractSession(
   const live = entries.filter((e) => !e.deletedAt).sort((a, b) => a.order - b.order)
   const importRef: Record<string, unknown> = {}
   if (s.source !== 'app' && s.dateNote) importRef.date_note = s.dateNote
+  if (s.source !== 'app') importRef.seq = s.sortKey               // kolejność historii bez dat
   return {
     schema: 'trener.session/1',
     id: s.id,
@@ -227,4 +228,89 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
     })
   }
   return out
+}
+
+// ---------- w drugą stronę: dokument kontraktu → model aplikacji (synchronizacja) ----------
+
+const KNOWN_EVENTS = ['Skip', 'Deload', 'Zamiana', 'Ból / dyskomfort', 'Brak sprzętu']
+
+/** Odwrotność entryNote: „Zdarzenia: Deload, Brak sprzętu · tekst” → zdarzenia + notatka. */
+export function splitNote(note: string | null): { events: string[]; note: string } {
+  const t = note ?? ''
+  const m = t.match(/^Zdarzenia: ([^·]+?)(?: · ([\s\S]*))?$/)
+  if (!m) return { events: [], note: t }
+  const events = m[1].split(',').map((x) => x.trim())
+  if (!events.every((e) => KNOWN_EVENTS.includes(e))) return { events: [], note: t }
+  return { events, note: m[2] ?? '' }
+}
+
+export function fromContractSession(
+  doc: ContractSession,
+  ctx: { planId: string | null; dayId: string | null },
+): { session: Session; entries: Entry[] } {
+  const ref = (doc.import_ref ?? {}) as { seq?: number; date_note?: string }
+  const sortKey = doc.started_at ? Date.parse(doc.started_at) : typeof ref.seq === 'number' ? ref.seq : 0
+  const session: Session = {
+    id: doc.id,
+    planId: ctx.planId,
+    dayId: ctx.dayId,
+    dayName: doc.plan?.day ?? 'Pusta sesja',
+    startedAt: doc.started_at,
+    endedAt: doc.ended_at,
+    sortKey,
+    source: doc.source === 'app' ? 'app' : 'import',
+    dateNote: doc.source === 'app' ? undefined : ref.date_note,
+    datePrecision: doc.date_precision,
+    rev: doc.rev,
+    note: doc.note ?? undefined,
+    updatedAt: doc.updated_at,
+  }
+  const entries: Entry[] = doc.exercises.map((x) => {
+    const { events, note } = splitNote(x.note)
+    if (x.status === 'skipped' && !events.includes('Skip')) events.unshift('Skip')
+    return {
+      id: `${doc.id}:${x.order}`,
+      sessionId: doc.id,
+      exerciseId: x.exercise_id ?? x.name,
+      nameSnapshot: x.name,
+      order: x.order,
+      sortKey,
+      variant: x.variant,
+      setup: x.setup,
+      swappedFrom: x.status === 'swapped' ? x.swapped_from : null,
+      mode: x.mode,
+      text: x.text,
+      events,
+      note,
+      sets: x.sets.map((st) => ({
+        reps: st.reps,
+        kg: st.kg,
+        assist: st.assist ?? null,
+        side: st.side ?? null,
+        durationS: st.duration_s ?? null,
+        note: st.note ?? null,
+      })),
+      updatedAt: doc.updated_at,
+    }
+  })
+  return { session, entries }
+}
+
+/** Dni programu z kontraktu; id dni bierzemy z lokalnej wersji tego samego programu (po etykiecie), żeby sesje się nie rozjechały. */
+export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string) => string): PlanDay[] {
+  return doc.days
+    .slice()
+    .sort((a, b) => a.order - b.order)
+    .map((d) => ({
+      id: dayIdFor(d.label),
+      name: d.label,
+      items: d.exercises
+        .slice()
+        .sort((a, b) => a.order - b.order)
+        .map((it) => {
+          const p = it.prescription
+          const reps = p?.text ?? (p?.reps_min != null ? (p.reps_min === p.reps_max ? String(p.reps_min) : `${p.reps_min}–${p.reps_max}`) : null)
+          return { exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps }
+        }),
+    }))
 }
