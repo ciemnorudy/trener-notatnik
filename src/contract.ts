@@ -339,7 +339,7 @@ export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string)
 // ---------- ćwiczenia: trener.exercise/2 (czyta też /1) ----------
 
 export interface ContractExerciseDoc {
-  schema: 'trener.exercise/1' | 'trener.exercise/2'
+  schema: 'trener.exercise/1' | 'trener.exercise/2' | 'trener.exercise/3'   // zapis: /3; odczyt: wszystkie (E11)
   id: string
   user_id: string
   rev: number
@@ -349,6 +349,7 @@ export interface ContractExerciseDoc {
   aliases: string[]
   mode: 'weight' | 'bodyweight' | 'assist'
   counterweight?: boolean        // /2: wymagane; /1: brak = false
+  levels?: string[]              // /3: wymagane; /1, /2: brak = []
   default_variant: string | null
   note: string | null
   status: 'active' | 'archived'
@@ -356,7 +357,7 @@ export interface ContractExerciseDoc {
 
 export function toContractExerciseDoc(e: Exercise, who: Identity): ContractExerciseDoc {
   return {
-    schema: 'trener.exercise/2',
+    schema: 'trener.exercise/3',
     id: e.id,
     user_id: who.userId,
     rev: e.rev ?? 1,
@@ -366,6 +367,7 @@ export function toContractExerciseDoc(e: Exercise, who: Identity): ContractExerc
     aliases: e.aliases ?? [],
     mode: e.mode ?? 'weight',
     counterweight: (e.mode ?? 'weight') === 'weight' && !!e.counterweight,
+    levels: e.mode === 'assist' ? e.levels ?? [] : [],
     default_variant: blank(e.defaultVariant),
     note: blank(e.note),
     status: e.archivedAt ? 'archived' : 'active',
@@ -380,6 +382,7 @@ export function fromContractExerciseDoc(doc: ContractExerciseDoc, local: Exercis
     updatedAt: doc.updated_at,
     mode: doc.mode,
     counterweight: doc.counterweight ?? false,
+    levels: doc.levels ?? [],
     defaultVariant: doc.default_variant,
     note: doc.note,
     aliases: doc.aliases ?? [],

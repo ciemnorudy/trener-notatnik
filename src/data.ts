@@ -1,5 +1,5 @@
 import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
-import { applyChecks, doneSets, now, slug, uid } from './logic'
+import { applyChecks, doneSets, levelKey, now, slug, uid } from './logic'
 import { suspects } from './metrics'
 import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
 
@@ -45,6 +45,7 @@ export interface ExerciseInput {
   name: string
   mode: ExerciseMode
   counterweight?: boolean
+  levels?: string[]
   defaultVariant: string | null
   note: string | null
 }
@@ -58,7 +59,7 @@ export async function saveExercise(id: string | null, input: ExerciseInput): Pro
     const clash = all.find((e) => e.id !== id && knownAs(e, name))
     if (clash) throw new Error(`„${name}” już jest w bibliotece${same(clash.name, name) ? '' : ` jako „${clash.name}”`}`)
     const ts = now()
-    const fields = { mode: input.mode, counterweight: input.mode === 'weight' && !!input.counterweight, defaultVariant: blankOrNull(input.defaultVariant), note: blankOrNull(input.note) }
+    const fields = { mode: input.mode, counterweight: input.mode === 'weight' && !!input.counterweight, levels: input.mode === 'assist' ? cleanLevels(input.levels) : [], defaultVariant: blankOrNull(input.defaultVariant), note: blankOrNull(input.note) }
     if (!id) {
       const base = slug(name) || 'cwiczenie'
       const ex: Exercise = {
@@ -100,12 +101,22 @@ export async function exerciseUsage(): Promise<Map<string, { entries: number; pl
   return out
 }
 
+/** E8: szczeble bez pustych i bez powtórzeń (po normalizacji jak przy dopasowaniu serii). */
+function cleanLevels(list: string[] | undefined): string[] {
+  const out: string[] = []
+  for (const raw of list ?? []) {
+    const v = raw.trim().replace(/\s+/g, ' ')
+    if (v && !out.some((x) => levelKey(x) === levelKey(v))) out.push(v)
+  }
+  return out
+}
+
 function blankOrNull(t: string | null | undefined): string | null {
   const v = (t ?? '').trim()
   return v ? v : null
 }
 function pick(e: Exercise) {
-  return { name: e.name, mode: e.mode ?? 'weight', counterweight: !!e.counterweight, defaultVariant: e.defaultVariant ?? null, note: e.note ?? null }
+  return { name: e.name, mode: e.mode ?? 'weight', counterweight: !!e.counterweight, levels: e.levels ?? [], defaultVariant: e.defaultVariant ?? null, note: e.note ?? null }
 }
 
 // ---------- plany (kontrakt trener.program/1: wiele programów, jeden aktywny) ----------

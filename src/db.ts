@@ -12,6 +12,7 @@ export interface Exercise {
   updatedAt: string
   mode?: ExerciseMode            // brak = weight
   counterweight?: boolean        // E7: przy weight kg to odciążenie (mniej = postęp)
+  levels?: string[]              // E8: przy assist — gumy od najłatwiejszej do najtrudniejszej
   defaultVariant?: string | null
   note?: string | null           // technika, ustawienie sprzętu
   aliases?: string[]             // poprzednie nazwy

@@ -96,7 +96,7 @@ create table if not exists public.exercise_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint exercise_doc_matches check (
-    doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2')
+    doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2', 'trener.exercise/3')
     and doc ->> 'id' = id
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
@@ -105,7 +105,7 @@ create table if not exists public.exercise_revisions (
 -- migracja /1 → /2 dla bazy założonej wcześniej (idempotentna)
 alter table public.exercise_revisions drop constraint if exists exercise_doc_matches;
 alter table public.exercise_revisions add constraint exercise_doc_matches check (
-  doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2')
+  doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2', 'trener.exercise/3')
   and doc ->> 'id' = id
   and (doc ->> 'rev')::int = rev
   and doc ->> 'user_id' = user_id::text

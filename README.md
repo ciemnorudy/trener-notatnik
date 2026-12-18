@@ -51,6 +51,14 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
   Synchronizowane przez nowy kontrakt `trener.exercise/1` (`../docs/kontrakt-cwiczen.md`, tabela `exercise_revisions`).
 - Wariant na starcie sesji: z historii (zostaje do zmiany) → z planu → domyślny z biblioteki.
 
+## Kolejność gum (iteracja 12)
+- Ćwiczenie „z gumą” ma w ustawieniach **kolejność gum** (po jednej w wierszu, od najłatwiejszej do najtrudniejszej).
+  Gumy użyte już w historii, a spoza listy, dopisuje się jednym kliknięciem.
+- Seria pasuje do gumy po nazwie: wielkość liter, słowo „guma” i spacje nie mają znaczenia. Seria spoza listy zostaje tekstem.
+- Wykres progresu takiego ćwiczenia pokazuje **najtrudniejszą gumę w sesji** (nazwy gum na osi). Bez listy — jak dotąd suma powtórzeń.
+- Na sali lista tylko podpowiada nazwy gum przy wpisie. Niczego nie sugeruje.
+- Kontrakt `trener.exercise/3` (`../docs/kontrakt-cwiczen.md`, E8–E11): pole `levels`. Baza: `exercise_revisions` przyjmuje /1, /2 i /3.
+
 ## Przekazanie planu (iteracja 11)
 - W Planie: **„Wyślij plik”** przy każdym planie — jeden dokument `trener.program/2` z bieżącą wersją
   (treningi, ćwiczenia, recepta, alternatywy, zasady). Bez sesji, pomiarów i historii wersji. Na telefonie przez

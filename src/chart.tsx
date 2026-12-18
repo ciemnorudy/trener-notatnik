@@ -59,9 +59,13 @@ function spread(ys: number[], gap = 14): number[] {
 /** Punkt dowolnego wykresu liniowego: x rośnie w czasie, seria = wariant albo miara. */
 export interface LinePoint { key: string; x: number; value: number; series: string; tip: ReactNode; href?: string }
 
-export function LineChart({ points, unit, label, compact = false, xLabels, minPad = 0.5, hiddenNote }: {
+export function LineChart({ points, unit, label, compact = false, xLabels, minPad = 0.5, hiddenNote, fmt = fmtNum, steps }: {
   points: LinePoint[]; unit: string; label: string; compact?: boolean; xLabels: [string, string]; minPad?: number
   hiddenNote?: (hidden: string[]) => ReactNode
+  /** Podpis wartości (oś i dymek); domyślnie liczba. */
+  fmt?: (v: number) => string
+  /** Oś ze szczeblami (np. gumy): podziałki tylko na liczbach całkowitych 1…steps. */
+  steps?: number
 }) {
   const [wrap, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
@@ -70,7 +74,7 @@ export function LineChart({ points, unit, label, compact = false, xLabels, minPa
   const multi = shown.length > 1
   const endLabels = multi && !compact
   const H = compact ? 150 : 220
-  const m = { t: 10, r: endLabels ? 84 : 14, b: 24, l: 44 }
+  const m = { t: 10, r: endLabels ? 84 : 14, b: 24, l: steps ? 70 : 44 }
   const W = Math.max(width, 200)
 
   if (plotted.length < 2) return <div ref={wrap} className="sub">Za mało danych na wykres (potrzebne co najmniej 2 punkty).</div>
@@ -103,13 +107,13 @@ export function LineChart({ points, unit, label, compact = false, xLabels, minPa
         </div>
       )}
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img"
-        aria-label={`${label}: ${plotted.length} punktów, od ${fmtNum(plotted[0].value)} do ${fmtNum(plotted[plotted.length - 1].value)} ${unit}`}
+        aria-label={`${label}: ${plotted.length} punktów, od ${fmt(plotted[0].value)} do ${fmt(plotted[plotted.length - 1].value)} ${unit}`.trim()}
         onPointerMove={move} onPointerDown={move} onPointerLeave={() => setHover(null)}
         onClick={() => !compact && h?.href && go(h.href)} style={{ cursor: !compact && h?.href ? 'pointer' : 'default' }}>
-        {niceTicks(lo, hi, 4).map((t) => (
+        {(steps ? Array.from({ length: steps }, (_, i) => i + 1).filter((t) => t >= lo && t <= hi) : niceTicks(lo, hi, 4)).map((t) => (
           <g key={t}>
             <line className="grid" x1={m.l} x2={W - m.r} y1={sy(t)} y2={sy(t)} />
-            <text className="tick" x={m.l - 6} y={sy(t) + 4} textAnchor="end">{fmtNum(t)}</text>
+            <text className="tick" x={m.l - 6} y={sy(t) + 4} textAnchor="end">{steps ? short(fmt(t)) : fmt(t)}</text>
           </g>
         ))}
         <text className="tick" x={m.l} y={H - 6}>{xLabels[0]}</text>
@@ -135,7 +139,7 @@ export function LineChart({ points, unit, label, compact = false, xLabels, minPa
       </svg>
       {h && (
         <div className="tip" style={{ left: Math.min(Math.max(sx(h.x) - 90, 0), W - 190) }}>
-          <b>{fmtNum(h.value)} {unit}</b>
+          <b>{fmt(h.value)}{unit ? ` ${unit}` : ''}</b>
           {h.tip}
         </div>
       )}
@@ -144,15 +148,19 @@ export function LineChart({ points, unit, label, compact = false, xLabels, minPa
   )
 }
 
-/** Progres siły: punkty sesji jednego ćwiczenia, seria = wariant. */
-export default function ProgressChart({ points, measure, compact = false }: { points: ProgressPoint[]; measure: Measure; compact?: boolean }) {
+const short = (t: string) => (t.length > 9 ? t.slice(0, 8) + '…' : t)
+
+/** Progres siły: punkty sesji jednego ćwiczenia, seria = wariant. Przy gumach oś = kolejność gum z ustawień ćwiczenia. */
+export default function ProgressChart({ points, measure, compact = false, levels }: { points: ProgressPoint[]; measure: Measure; compact?: boolean; levels?: string[] }) {
+  const byLevel = measure === 'level' && !!levels?.length
+  const fmt = byLevel ? (v: number) => levels![Math.round(v) - 1] ?? fmtNum(v) : fmtNum
   const lines: LinePoint[] = points.map((p) => ({
     key: p.entry.id, x: p.x, value: p.value, series: p.variant, href: `/s/${p.session.id}/e/${p.entry.id}`,
     tip: <>{sessionLabel(p.session)} · {p.session.dayName}<br />{fmtSets(p.entry.sets)}{p.variant !== 'podstawowy' ? ` · ${p.variant}` : ''}</>,
   }))
   return (
     <LineChart points={lines} unit={MEASURES[measure].unit} label={MEASURES[measure].label} compact={compact}
-      xLabels={['najstarsza', 'najnowsza']} minPad={measure === 'reps' ? 1 : 0.5}
+      xLabels={['najstarsza', 'najnowsza']} minPad={measure === 'reps' || byLevel ? 1 : 0.5} fmt={fmt} steps={byLevel ? levels!.length : undefined}
       hiddenNote={(hidden) => <div className="sub">Starsze warianty poza wykresem (pokazuję {MAX_SERIES} ostatnio używane): {hidden.join(', ')} — są na liście sesji.</div>} />
   )
 }

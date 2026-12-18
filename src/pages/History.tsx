@@ -135,8 +135,9 @@ function Charts({ planOrder }: { planOrder: string[] }) {
   const items = [...all.hist.entries()]
     .map(([id, rows]) => {
       const e = all.ex.get(id)
-      const measure = pickMeasure(rows, e?.mode, e?.counterweight)
-      return { id, name: e?.name ?? id, archived: !!e?.archivedAt, measure, points: progressPoints(rows, measure) }
+      const levels = e?.mode === 'assist' ? e.levels ?? [] : []
+      const measure = pickMeasure(rows, e?.mode, e?.counterweight, levels)
+      return { id, name: e?.name ?? id, archived: !!e?.archivedAt, measure, levels, points: progressPoints(rows, measure, levels) }
     })
     .filter((x) => !x.archived && x.points.length >= 2)
     .sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, 'pl'))
@@ -146,8 +147,8 @@ function Charts({ planOrder }: { planOrder: string[] }) {
       <div className="charts">
         {items.map((x) => (
           <div key={x.id} className="panel stack" style={{ gap: 4 }}>
-            <h3><a href={`#/historia/c/${encodeURIComponent(x.id)}`}>{x.name}</a> <span className="sub">· {MEASURES[x.measure].label}, {MEASURES[x.measure].unit}</span></h3>
-            <ProgressChart points={x.points} measure={x.measure} compact />
+            <h3><a href={`#/historia/c/${encodeURIComponent(x.id)}`}>{x.name}</a> <span className="sub">· {[MEASURES[x.measure].label, MEASURES[x.measure].unit].filter(Boolean).join(', ')}</span></h3>
+            <ProgressChart points={x.points} measure={x.measure} levels={x.levels} compact />
           </div>
         ))}
       </div>

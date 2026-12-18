@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Exercise, type ExerciseMode } from '../db'
+import { levelKey } from '../logic'
 import { useToast } from '../ui'
 import { PlanTabs } from './Plans'
 
@@ -12,8 +13,9 @@ export const MODES: { id: ExerciseMode; label: string; help: string }[] = [
 ]
 const modeLabel = (m?: ExerciseMode) => MODES.find((x) => x.id === (m ?? 'weight'))!.label
 
-interface Form { name: string; mode: ExerciseMode; counterweight: boolean; defaultVariant: string; note: string }
-const toForm = (e?: Exercise): Form => ({ name: e?.name ?? '', mode: e?.mode ?? 'weight', counterweight: !!e?.counterweight, defaultVariant: e?.defaultVariant ?? '', note: e?.note ?? '' })
+interface Form { name: string; mode: ExerciseMode; counterweight: boolean; levels: string; defaultVariant: string; note: string }
+const toForm = (e?: Exercise): Form => ({ name: e?.name ?? '', mode: e?.mode ?? 'weight', counterweight: !!e?.counterweight, levels: (e?.levels ?? []).join('\n'), defaultVariant: e?.defaultVariant ?? '', note: e?.note ?? '' })
+const levelLines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
 
 export default function Exercises() {
   const list = useLiveQuery(() => data.exerciseList(), [])
@@ -21,6 +23,15 @@ export default function Exercises() {
   const variants = useLiveQuery(async () => {
     const m = new Map<string, Set<string>>()
     for (const e of await db.entries.toArray()) if (e.variant) m.set(e.exerciseId, (m.get(e.exerciseId) ?? new Set()).add(e.variant))
+    return m
+  }, [])
+  /** Opisy gum użyte w historii ćwiczenia — do ułożenia kolejności jednym kliknięciem. */
+  const assists = useLiveQuery(async () => {
+    const m = new Map<string, Set<string>>()
+    for (const e of await db.entries.toArray()) {
+      if (e.deletedAt) continue
+      for (const s of e.sets) if (s.assist?.trim()) m.set(e.exerciseId, (m.get(e.exerciseId) ?? new Set()).add(s.assist.trim()))
+    }
     return m
   }, [])
   const [q, setQ] = useState('')
@@ -44,7 +55,7 @@ export default function Exercises() {
     setErr(null)
     try {
       const ex = await data.saveExercise(editing === 'new' ? null : editing, {
-        name: form.name, mode: form.mode, counterweight: form.counterweight, defaultVariant: form.defaultVariant, note: form.note,
+        name: form.name, mode: form.mode, counterweight: form.counterweight, levels: levelLines(form.levels), defaultVariant: form.defaultVariant, note: form.note,
       })
       setEditing(null)
       toast({ text: `Zapisano: ${ex.name}` })
@@ -80,6 +91,23 @@ export default function Exercises() {
           <span>Kilogramy odciążają<small> · maszyna z przeciwwagą, np. podciąganie: mniej kg = mniej pomocy</small></span>
         </label>
       )}
+      {form.mode === 'assist' && (() => {
+        const have = levelLines(form.levels).map((l) => levelKey(l))
+        const unused = [...(e ? assists?.get(e.id) ?? [] : [])].filter((a) => levelKey(a) && !have.includes(levelKey(a)))
+        return (
+          <label className="lbl"><span>Kolejność gum<small> · po jednej w wierszu, od najłatwiejszej do najtrudniejszej. Wykres pokaże najtrudniejszą gumę z sesji. Opcjonalne.</small></span>
+            <textarea className="field" rows={Math.max(3, levelLines(form.levels).length + 1)} placeholder={'np.\nczarna\nfioletowa\nczerwona'}
+              value={form.levels} onChange={(x) => setForm({ ...form, levels: x.target.value })} />
+            {unused.length > 0 && (
+              <small>Użyte w historii, spoza listy:{' '}
+                {unused.map((a) => (
+                  <button key={a} type="button" className="linkbtn" onClick={() => setForm({ ...form, levels: [...levelLines(form.levels), a].join('\n') })}>+ {a}</button>
+                ))}
+              </small>
+            )}
+          </label>
+        )
+      })()}
       <label className="lbl"><span>Domyślny wariant<small> · gdy nie ma jeszcze historii, np. „Smith”</small></span>
         <input className="field" list="ex-variants" value={form.defaultVariant} onChange={(x) => setForm({ ...form, defaultVariant: x.target.value })} />
         <datalist id="ex-variants">{[...(e ? variants?.get(e.id) ?? [] : [])].map((v) => <option key={v} value={v} />)}</datalist>
@@ -102,7 +130,7 @@ export default function Exercises() {
 
   const row = (e: Exercise) => {
     const u = usage?.get(e.id)
-    const bits = [modeLabel(e.mode), e.counterweight ? 'kg = odciążenie' : null, e.defaultVariant, u?.plans.length ? `w planie: ${u.plans.join(', ')}` : null, u?.entries ? `${u.entries}× w historii` : null]
+    const bits = [modeLabel(e.mode), e.counterweight ? 'kg = odciążenie' : null, e.mode === 'assist' && e.levels?.length ? `gumy: ${e.levels.join(' → ')}` : null, e.defaultVariant, u?.plans.length ? `w planie: ${u.plans.join(', ')}` : null, u?.entries ? `${u.entries}× w historii` : null]
     return editing === e.id ? <div key={e.id}>{editor(e)}</div> : (
       <button key={e.id} className="exrow" onClick={() => edit(e)}>
         <span className="n">{e.name}</span>

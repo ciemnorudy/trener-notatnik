@@ -218,10 +218,26 @@ export function e1rm(reps: number, kg: number): number {
   return kg * (1 + reps / 30)
 }
 
-/** e1rm — ciężar; reps — suma powtórzeń (masa ciała, guma); assistKg — najmniejsze odciążenie (mniej = mniej pomocy). */
-export type Measure = 'e1rm' | 'reps' | 'assistKg'
+/** e1rm — ciężar; reps — suma powtórzeń (masa ciała, guma); assistKg — najmniejsze odciążenie (mniej = mniej pomocy);
+ *  level — najtrudniejsza guma w sesji wg kolejności z ustawień ćwiczenia (E10). */
+export type Measure = 'e1rm' | 'reps' | 'assistKg' | 'level'
 
-export function measureFor(mode: QuickMode | undefined, counterweight?: boolean): Measure {
+/** E9: klucz porównania nazwy gumy — małe litery, bez słowa „guma”, pojedyncze spacje. */
+export function levelKey(text: string): string {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^gum(a|y|ą|ie|ę|om)$/u.test(w)).join(' ')
+}
+
+/** Numer szczebla (1 = najłatwiejszy) dla opisu wspomagania serii; null = spoza listy. */
+export function levelOf(assist: string | null | undefined, levels: string[] | undefined): number | null {
+  if (!assist || !levels?.length) return null
+  const k = levelKey(assist)
+  if (!k) return null
+  const i = levels.findIndex((l) => levelKey(l) === k)
+  return i < 0 ? null : i + 1
+}
+
+export function measureFor(mode: QuickMode | undefined, counterweight?: boolean, levels?: string[]): Measure {
+  if (mode === 'assist' && levels?.length) return 'level'
   if ((mode ?? 'weight') !== 'weight') return 'reps'
   return counterweight ? 'assistKg' : 'e1rm'
 }
@@ -233,12 +249,20 @@ export const MEASURES: Record<Measure, { label: string; unit: string; help: stri
   },
   reps: { label: 'suma powtórzeń', unit: 'powt.', help: 'Suma powtórzeń ze wszystkich serii sesji.' },
   assistKg: { label: 'odciążenie', unit: 'kg', help: 'Najmniejsze odciążenie w sesji. Niżej na wykresie = mniej pomocy maszyny.' },
+  level: {
+    label: 'guma', unit: '',
+    help: 'Najtrudniejsza guma w sesji, według kolejności z ustawień ćwiczenia (wyżej = trudniej). Seria z gumą spoza listy nie ma szczebla — zostaje w historii tekstem.',
+  },
 }
 
 /** Wartość jednej sesji ćwiczenia w danej mierze; null, gdy nie ma z czego liczyć. */
-export function entryValue(sets: SetRow[], measure: Measure): number | null {
+export function entryValue(sets: SetRow[], measure: Measure, levels?: string[]): number | null {
   const done = doneSets(sets)
   if (!done.length) return null
+  if (measure === 'level') {
+    const ls = done.map((s) => levelOf(s.assist, levels)).filter((x): x is number => x !== null)
+    return ls.length ? Math.max(...ls) : null
+  }
   if (measure === 'reps') return done.reduce((n, s) => n + (s.reps ?? 0), 0)
   const withKg = done.filter((s) => s.kg !== null && s.kg > 0)
   if (!withKg.length) return null
@@ -249,12 +273,12 @@ export function entryValue(sets: SetRow[], measure: Measure): number | null {
 export interface ProgressPoint { x: number; value: number; variant: string; entry: Entry; session: Session }
 
 /** Punkty wykresu od najstarszej sesji; x = kolejna sesja z tym ćwiczeniem (daty importu bywają nieznane). */
-export function progressPoints(rows: { entry: Entry; session: Session }[], measure: Measure): ProgressPoint[] {
+export function progressPoints(rows: { entry: Entry; session: Session }[], measure: Measure, levels?: string[]): ProgressPoint[] {
   const asc = [...rows].sort((a, b) => a.session.sortKey - b.session.sortKey)
   const out: ProgressPoint[] = []
   asc.forEach(({ entry, session }, x) => {
     if (entry.mode === 'text') return
-    const value = entryValue(entry.sets, measure)
+    const value = entryValue(entry.sets, measure, levels)
     if (value !== null) out.push({ x, value, variant: entry.variant ?? 'podstawowy', entry, session })
   })
   return out
@@ -264,8 +288,12 @@ export function progressPoints(rows: { entry: Entry; session: Session }[], measu
  * Miara dla historii ćwiczenia: z ustawień, ale gdy ćwiczenie „ciężarowe” prawie nie ma kilogramów
  * (np. rolka zaimportowana bez trybu), liczymy sumę powtórzeń — inaczej wykres pokazywałby przypadkowe serie.
  */
-export function pickMeasure(rows: { entry: Entry }[], mode: QuickMode | undefined, counterweight?: boolean): Measure {
-  const m = measureFor(mode, counterweight)
+export function pickMeasure(rows: { entry: Entry }[], mode: QuickMode | undefined, counterweight?: boolean, levels?: string[]): Measure {
+  const m = measureFor(mode, counterweight, levels)
+  if (m === 'level') {
+    // lista gum jest, ale żadna seria do niej nie pasuje → jak dotąd suma powtórzeń
+    return rows.some((r) => r.entry.mode !== 'text' && entryValue(r.entry.sets, 'level', levels) !== null) ? 'level' : 'reps'
+  }
   if (m !== 'e1rm') return m
   const withSets = rows.filter((r) => r.entry.mode !== 'text' && doneSets(r.entry.sets).length)
   const withKg = withSets.filter((r) => entryValue(r.entry.sets, 'e1rm') !== null)

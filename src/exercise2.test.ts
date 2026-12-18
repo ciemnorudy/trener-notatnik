@@ -24,7 +24,7 @@ describe('trener.exercise/2: przełącznik odciążenia (E7)', () => {
   it('eksport przechodzi schemat /2, przykład z repo też', async () => {
     const ex = await data.saveExercise(null, { name: 'Podciąganie na maszynie', mode: 'weight', counterweight: true, defaultVariant: null, note: null })
     const doc = toContractExerciseDoc(ex, who)
-    expect(doc).toMatchObject({ schema: 'trener.exercise/2', counterweight: true })
+    expect(doc).toMatchObject({ schema: 'trener.exercise/3', counterweight: true })
     expect(valid2(doc) ? [] : valid2.errors).toEqual([])
     expect(valid2(schema('example-exercise.json')) ? [] : valid2.errors).toEqual([])
   })
@@ -46,6 +46,7 @@ describe('trener.exercise/2: przełącznik odciążenia (E7)', () => {
   it('dokument /1 z serwera czyta się jako counterweight = false', () => {
     const v1: ContractExerciseDoc = { ...schema('example-exercise.json'), schema: 'trener.exercise/1' }
     delete v1.counterweight
+    delete v1.levels
     expect(valid1(v1) ? [] : valid1.errors).toEqual([])
     expect(fromContractExerciseDoc(v1, undefined).counterweight).toBe(false)
   })

@@ -198,7 +198,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
           )
         })}
       </div>
-      {mode === 'assist' && <datalist id="assist-values">{[...new Set(prevSets.map((x) => x.assist).filter(Boolean))].map((v) => <option key={v!} value={v!} />)}</datalist>}
+      {mode === 'assist' && <datalist id="assist-values">{[...new Set([...(exercise?.levels ?? []), ...prevSets.map((x) => x.assist ?? '')].filter(Boolean))].map((v) => <option key={v} value={v} />)}</datalist>}
       <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setRows([...rows, { ...EMPTY }])}>+ seria</button>
       </>)}
 
