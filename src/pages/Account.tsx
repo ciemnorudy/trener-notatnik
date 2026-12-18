@@ -1,6 +1,5 @@
-import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { configured, signIn, signOut } from '../remote'
+import { configured, signOut } from '../remote'
 import { runSync, useSyncState, type SyncState } from '../syncEngine'
 import { forgetOwnerIfEmpty, pendingCount } from '../sync'
 import { fmtDate, fmtTime } from '../logic'
@@ -25,10 +24,6 @@ function when(iso: string) {
 export default function Account() {
   const s = useSyncState()
   const pending = useLiveQuery(() => pendingCount(), [], 0)
-  const [email, setEmail] = useState('')
-  const [pass, setPass] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
   const toast = useToast()
 
   if (!configured) {
@@ -40,19 +35,6 @@ export default function Account() {
     )
   }
 
-  const login = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setBusy(true); setErr(null)
-    try {
-      await signIn(email, pass)
-      setPass('')
-    } catch (x) {
-      setErr((x as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const logout = async () => {
     if (pending && !confirm(`${pending} zmian nie jest jeszcze na serwerze. Zostaną na tym urządzeniu i wyślą się po ponownym zalogowaniu. Wylogować?`)) return
     await signOut()
@@ -62,21 +44,13 @@ export default function Account() {
 
   if (!s.email) {
     return (
-      <form className="panel stack" onSubmit={login}>
+      <div className="panel stack">
         <h2 style={{ margin: 0 }}>Konto i synchronizacja</h2>
         <p className="sub" style={{ margin: 0 }}>
-          Zaloguj się, żeby mieć te same dane na telefonie i komputerze. Bez konta aplikacja działa normalnie, tylko na tym urządzeniu.
+          Zaloguj się albo załóż konto, żeby mieć te same dane na telefonie i komputerze. Bez konta aplikacja działa normalnie, tylko na tym urządzeniu.
         </p>
-        <label className="lbl">E-mail
-          <input className="field" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label className="lbl">Hasło
-          <input className="field" type="password" autoComplete="current-password" required value={pass} onChange={(e) => setPass(e.target.value)} />
-        </label>
-        {err && <div className="warnbox">{err}</div>}
-        <button className="btn primary" disabled={busy}>{busy ? 'Loguję…' : 'Zaloguj'}</button>
-        <small className="sub">Konta zakłada właściciel aplikacji — nie ma samodzielnej rejestracji.</small>
-      </form>
+        <a className="btn primary" href="#/konto">Zaloguj się lub załóż konto</a>
+      </div>
     )
   }
 

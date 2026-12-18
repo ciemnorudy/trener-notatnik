@@ -51,13 +51,17 @@ Serwer: Supabase (darmowy plan). Na serwer trafiają **wyłącznie dokumenty kon
 - Pobieranie: najnowsze rewizje z widoku `session_latest`; lokalne niewysłane zmiany mają pierwszeństwo.
   Ostrzeżenia o podejrzanych seriach każde urządzenie liczy samo (K13); „tak było naprawdę” zostaje na urządzeniu.
 - Kiedy: start, powrót do aplikacji, odzyskanie sieci, co 2 min, kilka sekund po zmianie (w trakcie sesji co ~20 s), przycisk.
+- Konto: ekran `#/konto` — logowanie albo założenie konta **z kodem zaproszenia** (sprawdzanym na serwerze,
+  `private.invite_codes`); bez potwierdzania e-mailem (link z maila nie otwiera się w zainstalowanej aplikacji na iPhonie).
+  Reset hasła: właściciel w panelu Supabase (Authentication → Users).
 - Urządzenie z danymi jednego konta nie wyśle ich na inne (trzeba się zalogować tamtym kontem albo usunąć dane).
 - **Usunięcie sesji nie jest synchronizowane** — kontrakt v1 go nie opisuje (do decyzji: nowa wersja kontraktu).
 
 Konfiguracja (jednorazowo, właściciel):
 1. Utwórz projekt na supabase.com → SQL Editor → wklej i uruchom `supabase/schema.sql`.
-2. Authentication → Sign In / Providers: wyłącz „Allow new users to sign up”; Email zostaje włączony.
-3. Authentication → Users → Add user → e-mail + hasło, „Auto Confirm User” (po jednym na osobę).
+2. Authentication → Sign In / Providers: „Allow new users to sign up” włączone, „Confirm email” wyłączone
+   (zakładanie kont pilnuje kod zaproszenia z `schema.sql`; kod dodajesz w SQL Editor — przykład na końcu pliku).
+3. Konta zakłada się w aplikacji (Nowe konto + kod).
 4. Project Settings → API: `Project URL` i klucz `anon public` (jawny z założenia — dane chroni logowanie + RLS).
 5. Lokalnie: `.env.local` z `VITE_SUPABASE_URL=…` i `VITE_SUPABASE_ANON_KEY=…`.
    Publikacja: `gh variable set VITE_SUPABASE_URL` i `gh variable set VITE_SUPABASE_ANON_KEY` w repo, potem push.

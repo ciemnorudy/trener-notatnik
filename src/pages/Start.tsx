@@ -3,6 +3,7 @@ import * as data from '../data'
 import { db } from '../db'
 import { fmtDate, sessionTitle } from '../logic'
 import { go } from '../ui'
+import { useSyncState } from '../syncEngine'
 
 function greeting() {
   const h = new Date().getHours()
@@ -15,6 +16,7 @@ export default function Start() {
   const last = useLiveQuery(() => data.lastSession(), [])
   const exercises = useLiveQuery(() => data.exerciseMap(), [])
   const loaded = useLiveQuery(() => db.plans.count(), [])
+  const sync = useSyncState()
 
   if (loaded === undefined) return null
 
@@ -32,6 +34,10 @@ export default function Start() {
     <div className="stack" style={{ maxWidth: 560 }}>
       <div className="sub">{fmtDate(new Date().toISOString(), true)}</div>
       <h1>{greeting()}</h1>
+
+      {sync.state === 'loggedOut' && (
+        <a className="hint" href="#/konto">Zaloguj się, żeby mieć te same dane na telefonie i komputerze →</a>
+      )}
 
       {open && (
         <button className="big primary" onClick={() => go(`/s/${open.id}`)}>

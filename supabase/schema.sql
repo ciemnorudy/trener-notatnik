@@ -69,3 +69,39 @@ revoke all on public.session_revisions, public.program_revisions, public.session
 revoke all on public.session_revisions, public.program_revisions, public.session_latest from authenticated;
 grant select, insert on public.session_revisions, public.program_revisions to authenticated;
 grant select on public.session_latest to authenticated;
+
+-- ---------- zakładanie kont: tylko z kodem zaproszenia ----------
+-- Rejestracja jest włączona (Authentication → Sign In / Providers), potwierdzanie e-mailem wyłączone.
+-- Aplikacja wysyła kod w metadanych (options.data.invite); bez ważnego kodu serwer odrzuca założenie konta.
+-- Uwaga: dotyczy też „Add user” w panelu — konto ręcznie zakłada się przez aplikację z kodem.
+create schema if not exists private;
+revoke all on schema private from anon, authenticated;
+
+create table if not exists private.invite_codes (
+  code       text primary key,
+  uses_left  integer not null check (uses_left >= 0),
+  note       text,
+  created_at timestamptz not null default now()
+);
+alter table private.invite_codes enable row level security;
+
+create or replace function private.check_invite() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare c text := upper(trim(coalesce(new.raw_user_meta_data ->> 'invite', '')));
+begin
+  update private.invite_codes set uses_left = uses_left - 1 where code = c and uses_left > 0;
+  if not found then
+    raise exception 'INVITE_INVALID' using errcode = 'P0001';
+  end if;
+  new.raw_user_meta_data := new.raw_user_meta_data - 'invite';
+  return new;
+end $$;
+
+drop trigger if exists require_invite on auth.users;
+create trigger require_invite before insert on auth.users
+  for each row execute function private.check_invite();
+
+-- Nowy kod (SQL Editor):
+--   insert into private.invite_codes (code, uses_left, note)
+--   values (upper(substr(md5(gen_random_uuid()::text), 1, 8)), 1, 'dla kogo') returning code;
+-- Stan kodów: select * from private.invite_codes;

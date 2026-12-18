@@ -8,6 +8,7 @@ import History from './pages/History'
 import PlanEditor from './pages/PlanEditor'
 import Inbox from './pages/Inbox'
 import Settings from './pages/Settings'
+import Login from './pages/Login'
 import { useSyncEngine, useSyncState } from './syncEngine'
 import { syncLabel } from './pages/Account'
 
@@ -35,6 +36,7 @@ export default function App() {
   else if (top === 'plan') page = <PlanEditor />
   else if (top === 'uwaga') page = <Inbox />
   else if (top === 'ustawienia') page = <Settings />
+  else if (top === 'konto') page = <Login />
   else page = <Start />
 
   return (
@@ -47,7 +49,7 @@ export default function App() {
             {n.path === 'uwaga' && inboxCount > 0 && <span className="badge">{inboxCount}</span>}
           </a>
         ))}
-        <a className="foot" href="#/ustawienia">{syncLabel(sync, pending)}</a>
+        <a className="foot" href={sync.state === 'loggedOut' ? '#/konto' : '#/ustawienia'}>{syncLabel(sync, pending)}</a>
       </nav>
       <main>{page}</main>
       <nav className="tabbar" aria-label="Nawigacja">
