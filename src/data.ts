@@ -266,7 +266,7 @@ export async function finishSetup(draft: SetupDraft): Promise<Plan> {
     ids.set(key, ex.id)
   }
   const days: PlanDay[] = draft.days.map((d) => ({ ...newDay(d.name.trim()), items: draftItems(d.items.filter((i) => i.name.trim()), (n) => ids.get(foldName(n))!) }))
-  return savePlan(draft.name, days, 'pierwszy plan z konfiguracji', null)
+  return savePlan(draft.name, days, (await currentPlan()) ? 'nowy plan z konfiguracji' : 'pierwszy plan z konfiguracji', null)
 }
 
 /** B14: różnice zakończonej sesji z bieżącą wersją planu (ćwiczenia dodane, zamiany). Pusta lista = nic do pytania. */

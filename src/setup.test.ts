@@ -4,7 +4,7 @@ import * as data from './data'
 import { needsKg, watermark, withTodayKg } from './logic'
 import {
   applyDiffs, cleanReps, daysError, draftItems, foldName, inviteFromHash, installKind, newDraft, passwordError, phaseStatusFor,
-  planGaps, repeatError, sessionPlanDiff, similarExercise, starterMatches,
+  importSummary, planGaps, repeatError, seriesWord, sessionPlanDiff, similarExercise, starterMatches,
 } from './setup'
 
 let n = 0
@@ -103,12 +103,24 @@ describe('po sesji: przenieść do planu? (B14)', () => {
   const items = [{ exerciseId: 'sq', sets: 3, reps: '6–8' }, { exerciseId: 'pu', alternatives: [{ exerciseId: 'lat' }] }]
   it('znajduje dodane ćwiczenia i zamiany, pomija alternatywy i puste', () => {
     const d = sessionPlanDiff([
-      entry('sq'), entry('fp'), entry('lat'), entry('lp', { swappedFrom: 'Przysiad' }), entry('xx', { sets: [] }),
+      entry('sq', { sets: [{ reps: 8, kg: 20 }, { reps: 8, kg: 20 }, { reps: 7, kg: 20 }] }), entry('fp'), entry('lat'),
+      entry('lp', { swappedFrom: 'Przysiad' }), entry('xx', { sets: [] }),
     ], items, (id) => names[id] ?? id)
     expect(d).toEqual([
       { kind: 'add', exerciseId: 'fp', name: 'Face pull' },
       { kind: 'swap', exerciseId: 'lp', name: 'Prasa nożna', replaces: 'sq', replacesName: 'Przysiad' },
     ])
+  })
+  it('inna liczba serii niż w planie (sumowana po wpisach); bez serii w planie i bez wyniku = brak różnicy', () => {
+    const trzy = [1, 2, 3].map(() => ({ reps: 8, kg: 20 }))
+    const d = sessionPlanDiff([entry('sq', { sets: trzy }), entry('sq', { sets: [{ reps: 8, kg: 20 }, { reps: null, kg: null }] }), entry('pu')],
+      items, (id) => names[id] ?? id)
+    expect(d).toEqual([{ kind: 'sets', exerciseId: 'sq', name: 'Przysiad', from: 3, to: 4 }])
+    expect(sessionPlanDiff([entry('sq', { sets: [] })], items, (id) => id)).toEqual([])
+    expect(applyDiffs(items, d)[0]).toMatchObject({ exerciseId: 'sq', sets: 4, reps: '6–8' })
+    expect([1, 2, 4, 5, 12, 22, 25].map(seriesWord)).toEqual(['seria', 'serie', 'serie', 'serii', 'serii', 'serie', 'serii'])
+    expect(importSummary({ sessions: 1, entries: 22, plans: 5, measurements: 0, phases: 2 }))
+      .toBe('Wczytano: 1 sesja, 22 ćwiczenia, 5 planów, 2 fazy')
   })
   it('przyjęte różnice: dopisanie na końcu, zamiana z zachowaniem recepty', () => {
     const next = applyDiffs(items, [
@@ -130,12 +142,16 @@ describe('po sesji: przenieść do planu? (B14)', () => {
     await data.setSlot(fp.id, 0, { reps: 15, kg: 10 })
     await data.finishSession(s.id)
     const found = await data.sessionDiffs(s.id)
-    expect(found?.diffs.map((x) => x.name)).toEqual(['Face pull'])
+    expect(found?.diffs.map((x) => `${x.kind} ${x.name}`)).toEqual(['add Face pull', 'sets Przysiad'])   // 1 seria zamiast 3
     expect(await data.applySessionToPlan(s.id, [])).toBeNull()
-    const v2 = await data.applySessionToPlan(s.id, found!.diffs)
+    const v2 = await data.applySessionToPlan(s.id, found!.diffs.filter((x) => x.kind === 'add'))
     expect(v2?.version).toBe(2)
     expect(v2?.reason).toMatch(/^po sesji z /)
     expect(v2?.days[0].items.map((i) => i.exerciseId)).toEqual([plan.days[0].items[0].exerciseId, fp.exerciseId])
+    expect(v2?.days[0].items[0].sets).toBe(3)                        // nieprzyjęta różnica serii: plan bez zmian
+    expect((await data.sessionDiffs(s.id))?.diffs.map((x) => x.kind)).toEqual(['sets'])   // zostaje tylko ona
+    const v3 = await data.applySessionToPlan(s.id, (await data.sessionDiffs(s.id))!.diffs)
+    expect(v3?.days[0].items[0].sets).toBe(1)
     expect(await data.sessionDiffs(s.id)).toBeNull()                 // po przeniesieniu nie ma już różnic
   })
 })

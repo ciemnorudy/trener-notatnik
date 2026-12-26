@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db } from '../db'
 import { fmtDate } from '../logic'
+import { importSummary } from '../setup'
 import { download, useSetting, useToast } from '../ui'
 import Account from './Account'
 
@@ -34,7 +35,7 @@ export default function Settings() {
   const importFile = async (f: File) => {
     try {
       const c = await data.importAll(JSON.parse(await f.text()))
-      toast({ text: `Wczytano: ${c.sessions} sesji, ${c.entries} ćwiczeń, ${c.plans} planów${c.measurements ? `, ${c.measurements} pomiarów` : ''}${c.phases ? `, ${c.phases} faz` : ''}` })
+      toast({ text: importSummary(c) })
     } catch (e) {
       toast({ text: `Nie wczytano: ${(e as Error).message}` })
     }

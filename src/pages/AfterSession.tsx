@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import * as data from '../data'
-import type { PlanDiff } from '../setup'
+import { seriesWord, type PlanDiff } from '../setup'
 import { go, useToast } from '../ui'
 
 /**
@@ -16,7 +16,9 @@ export default function AfterSession({ id }: { id: string }) {
   if (!found) return <div className="panel empty">Sesja zgadza się z planem. <a href="#/">Start</a></div>
 
   const toggle = (i: number) => { const n = new Set(picked); if (n.has(i)) n.delete(i); else n.add(i); setPicked(n) }
-  const label = (d: PlanDiff) => (d.kind === 'swap' ? <>Zamień w planie <b>{d.replacesName}</b> na <b>{d.name}</b></> : <>Dodaj <b>{d.name}</b> do treningu {found.dayName}</>)
+  const label = (d: PlanDiff) => (d.kind === 'swap' ? <>Zamień w planie <b>{d.replacesName}</b> na <b>{d.name}</b></>
+    : d.kind === 'sets' ? <><b>{d.name}</b>: zrobione {d.to} {seriesWord(d.to!)}, w planie {d.from}. Zmień w planie na {d.to}</>
+    : <>Dodaj <b>{d.name}</b> do treningu {found.dayName}</>)
   const apply = async () => {
     const p = await data.applySessionToPlan(id, found.diffs.filter((_, i) => picked.has(i)))
     go('/')
@@ -31,7 +33,7 @@ export default function AfterSession({ id }: { id: string }) {
         {found.diffs.map((d, i) => (
           <label key={i} className="toggle">
             <input type="checkbox" checked={picked.has(i)} onChange={() => toggle(i)} />
-            <span>{label(d)}{d.kind === 'swap' && <small> · serie i powtórzenia zostają z planu</small>}{d.kind === 'add' && <small> · bez serii i powtórzeń, uzupełnisz w edytorze</small>}</span>
+            <span>{label(d)}{d.kind === 'swap' && <small> · serie i powtórzenia zostają z planu</small>}{d.kind === 'add' && <small> · bez serii i powtórzeń, uzupełnisz w edytorze</small>}{d.kind === 'sets' && <small> · powtórzenia i ciężar bez zmian</small>}</span>
           </label>
         ))}
       </div>

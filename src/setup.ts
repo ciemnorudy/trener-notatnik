@@ -153,16 +153,19 @@ export function draftItems(items: DraftItem[], idOf: (name: string) => string): 
 // ---------- po sesji: przenieść do planu? (B14, W5, decyzja D5) ----------
 
 export interface PlanDiff {
-  kind: 'add' | 'swap'
+  kind: 'add' | 'swap' | 'sets'
   exerciseId: string          // ćwiczenie z sesji
   name: string
   replaces?: string           // przy zamianie: exerciseId z planu
   replacesName?: string
+  from?: number               // przy liczbie serii: serie w planie…
+  to?: number                 // …i serie zrobione w sesji
 }
 
 /**
- * Różnice sesji z planem dnia, które można przenieść do planu: ćwiczenie dodane w trakcie (z wynikiem)
- * i zamiana ćwiczenia z planu na inne. Alternatywy zapisane w planie nie są różnicą.
+ * Różnice sesji z planem dnia, które można przenieść do planu: ćwiczenie dodane w trakcie (z wynikiem),
+ * zamiana ćwiczenia z planu na inne i inna liczba zrobionych serii niż w planie (tylko gdy plan ją podaje).
+ * Alternatywy zapisane w planie nie są różnicą.
  */
 export function sessionPlanDiff(entries: Entry[], items: PlanItem[], nameOf: (id: string) => string): PlanDiff[] {
   const inPlan = (id: string) => items.some((i) => i.exerciseId === id || (i.alternatives ?? []).some((a) => a.exerciseId === id))
@@ -175,7 +178,29 @@ export function sessionPlanDiff(entries: Entry[], items: PlanItem[], nameOf: (id
     if (from) out.push({ kind: 'swap', exerciseId: e.exerciseId, name: nameOf(e.exerciseId), replaces: from.exerciseId, replacesName: nameOf(from.exerciseId) })
     else if (!out.some((d) => d.exerciseId === e.exerciseId)) out.push({ kind: 'add', exerciseId: e.exerciseId, name: nameOf(e.exerciseId) })
   }
+  for (const it of items) {
+    if (!it.sets || it.sets < 1) continue
+    const done = entries.filter((e) => !e.deletedAt && e.exerciseId === it.exerciseId).reduce((n, e) => n + doneSets(e.sets).length, 0)
+    if (done > 0 && done !== it.sets) out.push({ kind: 'sets', exerciseId: it.exerciseId, name: nameOf(it.exerciseId), from: it.sets, to: done })
+  }
   return out
+}
+
+/** Odmiana po liczbie: plural(1, 'seria', 'serie', 'serii') = „seria”, 3 → „serie”, 5 → „serii”. */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const d = n % 10, dd = n % 100
+  return n === 1 ? one : d >= 2 && d <= 4 && (dd < 12 || dd > 14) ? few : many
+}
+
+/** „1 seria”, „3 serie”, „5 serii”. */
+export const seriesWord = (n: number) => plural(n, 'seria', 'serie', 'serii')
+
+/** Komunikat po wczytaniu kopii danych (Ustawienia i stepper „Start”). */
+export function importSummary(c: { sessions: number; entries: number; plans: number; measurements: number; phases: number }): string {
+  const z = (n: number, a: string, b: string, cc: string) => `${n} ${plural(n, a, b, cc)}`
+  return `Wczytano: ${z(c.sessions, 'sesja', 'sesje', 'sesji')}, ${z(c.entries, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')}, `
+    + `${z(c.plans, 'plan', 'plany', 'planów')}${c.measurements ? `, ${z(c.measurements, 'pomiar', 'pomiary', 'pomiarów')}` : ''}`
+    + `${c.phases ? `, ${z(c.phases, 'faza', 'fazy', 'faz')}` : ''}`
 }
 
 /** Nowe pozycje dnia po przyjęciu wybranych różnic. Zamiana zachowuje receptę pozycji z planu. */
@@ -184,6 +209,7 @@ export function applyDiffs(items: PlanItem[], picks: PlanDiff[]): PlanItem[] {
   for (const p of picks) {
     if (p.kind === 'swap' && p.replaces) next = next.map((i) => (i.exerciseId === p.replaces ? { ...i, exerciseId: p.exerciseId, variant: null, alternatives: (i.alternatives ?? []).filter((a) => a.exerciseId !== p.exerciseId) } : i))
     else if (p.kind === 'add' && !next.some((i) => i.exerciseId === p.exerciseId)) next.push({ exerciseId: p.exerciseId, sets: null, reps: null })
+    else if (p.kind === 'sets' && p.to) next = next.map((i) => (i.exerciseId === p.exerciseId ? { ...i, sets: p.to } : i))
   }
   return next
 }

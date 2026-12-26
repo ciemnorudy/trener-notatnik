@@ -2,7 +2,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import type { Plan } from '../db'
 import { exercisesN, fmtDate, slug } from '../logic'
-import { download, go, useToast } from '../ui'
+import type { SetupDraft } from '../setup'
+import { download, go, useSetting, useToast } from '../ui'
+import { DRAFT_KEY } from './Setup'
 
 export function PlanTabs({ on }: { on: 'plany' | 'cwiczenia' }) {
   return (
@@ -19,7 +21,11 @@ export default function Plans() {
   const plans = useLiveQuery(() => data.latestPlans(), [])
   const current = useLiveQuery(() => data.currentPlan(), [])
   const toast = useToast()
+  const [draft] = useSetting<SetupDraft | null>(DRAFT_KEY, null)
   if (!plans) return null
+
+  /** „+ Nowy plan” przez stepper (od treningów; „skąd plan” pomijamy, bo plan już jest); szkic = dokończ szkic. */
+  const newPlan = () => go(draft ? `/konfiguracja/${draft.step}${draft.step >= 4 ? `/${draft.dayIdx}` : ''}` : '/konfiguracja/3')
 
   const activate = async (p: Plan) => {
     await data.activatePlan(lineage(p))
@@ -104,7 +110,8 @@ export default function Plans() {
             )
           })}
           <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-            <a className="btn" href="#/plan/nowy">+ Nowy plan</a>
+            <button className="btn" onClick={newPlan}>+ Nowy plan</button>
+            <a className="sub" href="#/plan/nowy">pusty edytor</a>
             {loader}
           </div>
           <p className="sub" style={{ margin: 0 }}>

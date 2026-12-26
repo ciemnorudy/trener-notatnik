@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import * as data from '../data'
 import { fmtSet, watermark } from '../logic'
-import { SETUP_STEPS, cleanReps, daysError, daysFor, modeShort, newDraft, type DraftItem, type SetupDraft } from '../setup'
-import { go, useSetting } from '../ui'
+import { SETUP_STEPS, cleanReps, daysError, daysFor, importSummary, modeShort, newDraft, type DraftItem, type SetupDraft } from '../setup'
+import { go, useSetting, useToast } from '../ui'
 import { ExerciseAdder, ModeChips } from './SetupParts'
 import type { ExerciseMode } from '../db'
 
@@ -38,6 +38,8 @@ export default function Setup({ step: rawStep = 2, day: rawDay = 0, inline }: { 
   const [custom, setCustom] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  const toast = useToast()
   const draft = stored ?? newDraft()
   const step = Math.min(Math.max(rawStep, 2), 5)
   const day = Math.min(Math.max(rawDay, 0), Math.max(draft.days.length - 1, 0))
@@ -58,6 +60,22 @@ export default function Setup({ step: rawStep = 2, day: rawDay = 0, inline }: { 
   const allItems = draft.days.flatMap((d) => d.items)
 
   if (step === 2) {
+    /** „Przenoszę swoje dane”: kopia wczytuje się tutaj, bez wycieczki do Ustawień; po wczytaniu Start z planem z kopii. */
+    const importFile = async (f: File) => {
+      setErr(null)
+      setBusy(true)
+      try {
+        const c = await data.importAll(JSON.parse(await f.text()))
+        setStored(null)
+        setDismissed(true)
+        go('/')
+        toast({ text: c.plans ? importSummary(c) : `${importSummary(c)}. W kopii nie było planu: ułożysz go w zakładce Plan.` })
+      } catch (e) {
+        setErr(e instanceof SyntaxError ? 'To nie jest plik kopii (JSON). Wybierz plik z Ustawienia → Eksport JSON.' : (e as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    }
     return (
       <div className="stack setup" style={{ maxWidth: 520 }}>
         <StepHead step={2} title="Twój plan" onExit={inline ? undefined : exit} />
@@ -67,10 +85,13 @@ export default function Setup({ step: rawStep = 2, day: rawDay = 0, inline }: { 
           <div className="k">Ułożę od zera</div>
           <div className="d">Wpiszesz treningi i ćwiczenia. Około 3 minut.</div>
         </button>
-        <a className="big" href="#/ustawienia" style={{ textDecoration: 'none' }} onClick={() => setDismissed(true)}>
+        <button className="big" onClick={() => file.current?.click()} disabled={busy}>
           <div className="k">Przenoszę swoje dane</div>
-          <div className="d">Kopia z tej aplikacji. Wczytasz ją w Ustawieniach → Wczytaj plik.</div>
-        </a>
+          <div className="d">{busy ? 'Wczytuję…' : 'Wybierz plik kopii z tej aplikacji (Ustawienia → Eksport JSON). Scala, niczego nie kasuje.'}</div>
+        </button>
+        <input ref={file} type="file" accept="application/json,.json" hidden aria-label="Plik kopii danych"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) importFile(f); e.target.value = '' }} />
+        {err && <div className="warnbox" role="alert">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-start' }}>
           <button className="btn ghost" onClick={() => { setDismissed(true); if (!inline) go('/') }}>Pomiń</button>
         </div>

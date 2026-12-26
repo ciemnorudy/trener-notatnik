@@ -76,6 +76,8 @@ Wdrożenie znalezisk z `../docs/ux-konfiguracja/index.html` (B1–B24 bez odło�
   zapisu → serie, powtórzenia i ciężar startowy z podglądem kratek → zapis i ekran **„Plan gotowy”** (`#/plan/<id>/gotowe`).
   Pierwsze otwarcie bez planu i sesji zaczyna się od kroku 2; „Pomiń” wraca do zwykłego Startu. Szkic w ustawieniach urządzenia
   (`setup.draft`), Start pokazuje „Dokończ konfigurację”. Ćwiczenia powstają dopiero przy zapisie planu. Krok 1 (konto) to ekran logowania.
+  „Przenoszę swoje dane” wczytuje kopię (Eksport JSON) od razu w kroku 2 i wraca na Start. „+ Nowy plan” w zakładce Plan otwiera stepper
+  od kroku 3 (albo szkic, jeśli jest); obok link „pusty edytor”.
 - **Konto:** w przeglądarce telefonu najpierw „Najpierw zainstaluj” (z kodem do skopiowania, bo aplikacja z ikony ma osobną pamięć);
   link `#/konto?kod=…` otwiera „Nowe konto” z wpisanym kodem; błędy haseł i kodu przy polach, sprawdzane po wyjściu z pola.
 - **Kratka „? kg” (B12):** w trybie kg × powt. kratka bez ciężaru nie zapisuje serii, tylko otwiera wpis z kursorem w kg; kolejne kratki
@@ -84,7 +86,8 @@ Wdrożenie znalezisk z `../docs/ux-konfiguracja/index.html` (B1–B24 bez odło�
   stuknięciem na „Plan gotowy” i z ekranu ćwiczenia w sesji (`data.setExerciseMode`, wpis w historii zmian, zapisane serie bez zmian).
 - **Nazwy (B7, D3):** podobna nazwa (wielkość liter, polskie znaki, jedna litera) zatrzymuje dodanie: „Masz już … Użyć go?”;
   lista ~25 nazw na start (`setup.STARTER`: same nazwy i sposób zapisu, bez planów i ciężarów).
-- **Po sesji (B14, D5):** gdy sesja różni się od planu (ćwiczenie dodane, zamiana), ekran „Przenieść do planu?” z osobną decyzją
+- **Po sesji (B14, D5):** gdy sesja różni się od planu (ćwiczenie dodane, zamiana, inna liczba zrobionych serii niż w planie — tylko gdy
+  plan podaje serie), ekran „Przenieść do planu?” z osobną decyzją
   przy każdej różnicy; nic nie jest zaznaczone z góry; zgoda = nowa wersja planu z powodem „po sesji z {data}”.
 - **Ciało:** stepper „Ciało na start” (`#/cialo/start`: wzrost → waga i pas → więcej miar); wzrost jako linia profilu na stronie Ciało
   (zapis to pomiar z miarą `wzrost`, bez nowego pola); w formularzu pomiaru waga i pas na wierzchu, reszta w „Więcej miar” (pamięta wybór).
