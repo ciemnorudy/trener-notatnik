@@ -1,48 +1,75 @@
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import { db } from '../db'
-import { exercisesN, fmtDate, sessionTitle } from '../logic'
-import { go } from '../ui'
-import { useSyncState } from '../syncEngine'
+import { db, type Entry, type Session } from '../db'
+import { dayShort, fmtDate, fmtSet, fmtTime, hasSetData, sessionTitle } from '../logic'
+import { BottomSheet, go } from '../ui'
 
 function greeting() {
   const h = new Date().getHours()
   return h < 5 ? 'Dobranoc' : h < 12 ? 'Dzień dobry' : h < 18 ? 'Cześć' : 'Dobry wieczór'
 }
 
+const when = (s: Session) => (s.startedAt ? fmtDate(s.startedAt) : s.dateNote ?? 'bez daty')
+
+/** P1/T16: podgląd sesji w układzie arkusza — wiersz to ćwiczenie, kolumna to seria. */
+export function SessionGrid({ entries }: { entries: Entry[] }) {
+  const cols = Math.max(1, ...entries.map((e) => (e.mode === 'text' ? 0 : e.sets.filter(hasSetData).length)))
+  return (
+    <div className="sheet-wrap">
+      <table className="sheet grid-prev">
+        <thead><tr><th />{Array.from({ length: cols }, (_, i) => <th key={i}>{i + 1}</th>)}</tr></thead>
+        <tbody>
+          {entries.map((e) => {
+            const name = e.nameSnapshot ?? e.exerciseId
+            const sets = e.sets.filter(hasSetData)
+            const whole = e.mode === 'text' ? e.text?.trim() || '—' : !sets.length ? (e.events.includes('Skip') ? 'pominięte' : '—') : null
+            return (
+              <tr key={e.id}>
+                <td>{name}{e.variant ? <span className="n">{e.variant}</span> : null}</td>
+                {whole !== null ? <td colSpan={cols} className="m">{whole}</td>
+                  : Array.from({ length: cols }, (_, i) => {
+                    const s = sets[i]
+                    return <td key={i} className={!s || s.skipped ? 'm' : ''}>{!s ? '' : s.skipped ? '–' : fmtSet(s)}</td>
+                  })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export default function Start() {
   const plan = useLiveQuery(() => data.currentPlan(), [])
   const open = useLiveQuery(() => data.openSession(), [])
   const last = useLiveQuery(() => data.lastSession(), [])
-  const exercises = useLiveQuery(() => data.exerciseMap(), [])
+  const recent = useLiveQuery(async () => (await data.sessionsDesc()).filter((s) => !!s.endedAt || s.source !== 'app').slice(0, 3), [])
   const loaded = useLiveQuery(() => db.plans.count(), [])
-  const sync = useSyncState()
+  const [peek, setPeek] = useState<Session | null>(null)
+  const peekEntries = useLiveQuery(async () => (peek ? data.sessionEntries(peek.id) : []), [peek?.id])
 
   if (loaded === undefined) return null
 
-  const start = async (dayId: string | null) => {
+  const start = async (dayId: string) => {
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {})
+    if (open && open.dayId === dayId) return go(`/s/${open.id}`)
     const s = await data.startSession(plan, dayId)
     go(`/s/${s.id}`)
   }
 
   const next = plan ? data.nextDayId(plan, last) : null
-  const names = (ids: string[]) =>
-    ids.slice(0, 3).map((id) => exercises?.get(id)?.name.toLowerCase() ?? id).join(', ') + (ids.length > 3 ? '…' : '')
 
   return (
     <div className="stack" style={{ maxWidth: 560 }}>
       <div className="sub">{fmtDate(new Date().toISOString(), true)}</div>
       <h1>{greeting()}</h1>
 
-      {sync.state === 'loggedOut' && (
-        <a className="hint" href="#/konto">Zaloguj się, żeby mieć te same dane na telefonie i komputerze →</a>
-      )}
-
       {open && (
         <button className="big primary" onClick={() => go(`/s/${open.id}`)}>
           <div className="k">Wróć do sesji</div>
-          <div className="d">{sessionTitle(open)} · w trakcie</div>
+          <div className="d">{sessionTitle(open)} · od {fmtTime(open.startedAt ?? open.updatedAt)}</div>
         </button>
       )}
 
@@ -57,25 +84,36 @@ export default function Start() {
         </div>
       )}
 
-      {plan && !open && (
-        <>
-          <div className="sub">
-            Plan: {plan.name}
-            {last ? ` · ostatnio: ${last.dayName}` : ''}
-          </div>
-          {plan.days.map((d) => (
-            <button key={d.id} className={`big ${d.id === next ? 'primary' : ''}`} onClick={() => start(d.id)}>
-              <div className="k">{d.name}</div>
-              <div className="d">
-                {exercisesN(d.items.length)}{d.items.length ? ' · ' + names(d.items.map((i) => i.exerciseId)) : ''}
-              </div>
+      {plan && plan.days.map((d) => (
+        (!open || open.dayId !== d.id) && (
+          <button key={d.id} className={`big day ${!open && d.id === next ? 'primary' : ''}`} onClick={() => start(d.id)}>
+            <div className="k">{d.name}</div>
+          </button>
+        )
+      ))}
+
+      {!!recent?.length && (
+        <div className="recent">
+          <h3 className="label">Ostatnio</h3>
+          {recent.map((s) => (
+            <button key={s.id} className="rl" onClick={() => setPeek(s)}>
+              <span><b>{dayShort(s.dayName)}</b> · {when(s)}</span><span className="sub">›</span>
             </button>
           ))}
-          <button className="big" onClick={() => start(null)}>
-            <div className="k">Pusta sesja</div>
-            <div className="d">bez planu, dodajesz ćwiczenia sam</div>
-          </button>
-        </>
+        </div>
+      )}
+
+      {peek && (
+        <BottomSheet title={`${peek.dayName} · ${when(peek)}`}
+          aside={peek.startedAt && peek.endedAt ? `${fmtTime(peek.startedAt)}–${fmtTime(peek.endedAt)}` : undefined}
+          onClose={() => setPeek(null)}>
+          <SessionGrid entries={peekEntries ?? []} />
+          {peek.note?.trim() && <div className="sub">„{peek.note.trim()}”</div>}
+          <div className="row">
+            <button className="btn ghost small" onClick={() => setPeek(null)}>Zamknij</button>
+            <a className="btn ghost small" href={`#/s/${peek.id}`}>Cała sesja ›</a>
+          </div>
+        </BottomSheet>
       )}
     </div>
   )

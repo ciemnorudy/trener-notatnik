@@ -229,3 +229,50 @@ details summary { cursor: pointer; font-weight: 700; }
 .linkbtn { border: none; background: none; padding: 0 2px; cursor: pointer; color: var(--muted); font-size: 16px; line-height: 1; }
 .linkbtn:hover { color: var(--danger); }
 .plandesc { white-space: pre-wrap; margin: 6px 0 0; }
+
+/* ekran treningu po przeglądzie (decyzje T1–T18, docs/decyzje-ekran-treningu.md) */
+.big.day .k { font-size: 1.5rem; }
+.recent { margin-top: 10px; }
+.recent .label { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 2px; }
+.rl { display: flex; justify-content: space-between; width: 100%; background: none; border: none; border-bottom: 1px solid var(--line); padding: 12px 2px; cursor: pointer; color: var(--ink); text-align: left; }
+.prog { display: flex; gap: 2px; margin: 2px 0 4px; }
+.prog i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+.prog i.f { background: var(--accent); }
+.prog i.s { background: color-mix(in srgb, var(--muted) 45%, var(--line)); }
+.card.ex { display: grid; gap: 6px; }
+.card.ex .ct { display: flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; }
+.card.ex .ct .exn { flex: 1; line-height: 1.25; }
+.card.ex .more { color: var(--muted); font-size: 22px; line-height: 1; padding: 0 2px; }
+.card.ex a.prev { text-decoration: none; }
+.card.skipped { opacity: .65; }
+.slots { display: flex; gap: 6px; }
+.slot {
+  flex: 1; min-width: 0; min-height: 48px; border: 1.5px dashed color-mix(in srgb, var(--muted) 45%, var(--line)); border-radius: 10px;
+  background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; padding: 4px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+}
+.slot.f { border: 1.5px solid var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.slot.ed { border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font-weight: 700; }
+.slot.w { border: 2px solid var(--warn); background: var(--warn-soft); color: var(--warn); font-weight: 700; }
+.slot.x { border: 1.5px solid var(--line); background: var(--chip); color: var(--muted); text-decoration: line-through; }
+.hint.row { align-items: flex-start; }
+.callout { background: var(--warn-soft); border-radius: 12px; padding: 10px 12px; font-size: 15px; }
+.callout a { color: var(--warn); font-weight: 700; }
+.linkbtn.acc { color: var(--accent); font-weight: 700; font-size: 15px; }
+.line { display: flex; justify-content: space-between; align-items: center; width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; font-size: 16px; color: var(--ink); text-align: left; cursor: pointer; }
+.sets.s3 { grid-template-columns: 24px 1fr 1fr; }
+details.morebox { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; }
+details.morebox summary { font-weight: 400; color: var(--muted); }
+table.sheet.grid-prev td { font-variant-numeric: tabular-nums; }
+table.sheet.grid-prev td:not(:first-child), table.sheet.grid-prev th:not(:first-child) { text-align: center; }
+table.sheet.grid-prev td.m { color: var(--muted); }
+/* panel od dołu */
+.bs-wrap { position: fixed; inset: 0; background: rgb(0 0 0 / .35); z-index: 30; display: flex; align-items: flex-end; justify-content: center; }
+.bs { background: var(--paper); width: 100%; max-width: 640px; max-height: 85dvh; overflow: auto; border-radius: 20px 20px 0 0;
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); display: grid; gap: 12px; box-shadow: 0 -8px 24px rgb(0 0 0 / .18); }
+.bs-grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto; }
+.bs .menu { display: grid; }
+.bs .menu button { background: none; border: none; border-bottom: 1px solid var(--line); text-align: left; padding: 14px 4px; font-size: 17px; cursor: pointer; color: var(--ink); }
+.bs .menu button:last-child { border-bottom: none; }
+.bs .vals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (min-width: 900px) { .bs-wrap { align-items: center; } .bs { border-radius: 20px; } }

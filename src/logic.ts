@@ -8,7 +8,10 @@ export const LIMITS = {
   maxKg: 300,
 }
 
-export const EVENTS = ['Skip', 'Deload', 'Zamiana', 'Ból / dyskomfort', 'Brak sprzętu'] as const
+/** Zdarzenia do wyboru na sali (T13). „Skip” = przycisk „Pomiń ćwiczenie dziś”, „Zamiana” zapisuje sama zamiana ćwiczenia. */
+export const EVENTS = ['Deload', 'Ból / dyskomfort', 'Brak sprzętu'] as const
+/** Nazwa zdarzenia na ekranie (w danych zostaje „Skip” — kontrakt K11). */
+export const eventLabel = (ev: string) => (ev === 'Skip' ? 'Pominięte' : ev)
 
 export function parseNum(raw: string): number | null {
   const t = raw.trim().replace(',', '.')
@@ -20,6 +23,11 @@ export function parseNum(raw: string): number | null {
 export function fmtNum(n: number | null | undefined): string {
   if (n === null || n === undefined) return ''
   return String(Math.round(n * 100) / 100).replace('.', ',')
+}
+
+/** Wiersz serii coś zawiera: wynik albo świadome pominięcie (T17). */
+export function hasSetData(s: SetRow): boolean {
+  return s.reps !== null || s.kg !== null || !!s.skipped || !!s.assist
 }
 
 export function doneSets(sets: SetRow[]): SetRow[] {
@@ -331,4 +339,62 @@ export function prescriptionLine(it: { sets?: number | null; reps?: string | nul
   const parts = [head, it.rir ? `RIR ${it.rir}` : '', withLoad ? it.load ?? '' : '',
     it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText ? `skok: ${it.stepText}` : '']
   return parts.filter(Boolean).join(' · ')
+}
+
+// ---------- ekran treningu: kratki serii (decyzje T1, T11, T15, T17, P8) ----------
+
+/** Sesja zamyka się sama po tylu godzinach bez wpisu (P8). */
+export const AUTO_CLOSE_H = 4
+
+/** Pozycja planu potrzebna kratkom: liczba serii, przedział powtórzeń, obciążenie. */
+export interface SlotPlan { sets?: number | null; reps?: string | null; load?: string | null }
+
+/**
+ * T1 — znak wodny serii nr idx: aplikacja niczego nie liczy, przepisuje plan i ostatnią sesję.
+ * Powtórzenia: z tej samej serii ostatniej sesji (albo ostatniej zrobionej), bez historii — dół przedziału z planu.
+ * Ciężar: z planu (gdy to liczba), inaczej z ostatniej sesji. Guma: z planu, inaczej ostatnia użyta (T12).
+ * Null, gdy nie ma skąd wziąć powtórzeń — wtedy kratkę trzeba wpisać ręcznie.
+ */
+export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, idx: number): SetRow | null {
+  const done = prev ? doneSets(prev) : []
+  const p = done[idx] ?? done[done.length - 1] ?? null
+  const low = item?.reps ? Number(item.reps.match(/\d+/)?.[0] ?? NaN) : NaN
+  const reps = p?.reps ?? (Number.isFinite(low) && low > 0 ? low : null)
+  if (reps == null) return null
+  if (mode === 'assist') {
+    const planned = item?.load?.trim() || null
+    return { reps, kg: null, assist: planned ?? done[done.length - 1]?.assist ?? null }
+  }
+  return { reps, kg: loadKg(item?.load) ?? p?.kg ?? null }
+}
+
+/** Ile kratek: tyle serii, ile w planie (bez planu — jak ostatnio), nigdy mniej niż już wpisano. */
+export function slotCount(planned: number | null | undefined, prevDone: number, sets: SetRow[]): number {
+  return Math.max(planned ?? prevDone, sets.length, 1)
+}
+
+export function sameSet(a: SetRow | null | undefined, b: SetRow | null | undefined): boolean {
+  if (!a || !b) return false
+  return a.reps === b.reps && (a.kg ?? null) === (b.kg ?? null) && (a.assist ?? null) === (b.assist ?? null)
+}
+
+/** T11: mniej serii niż w planie, bez pominięcia ćwiczenia; pominięte serie się nie liczą. Null = kompletne albo nie dotyczy. */
+export function incomplete(e: Pick<Entry, 'sets' | 'events' | 'mode'>, expected: number | null | undefined): { done: number; expected: number } | null {
+  if (!expected || e.mode === 'text' || e.events.includes('Skip')) return null
+  const done = doneSets(e.sets).length
+  const skipped = e.sets.filter((s) => s.skipped).length
+  return done > 0 && done + skipped < expected ? { done, expected } : null
+}
+
+/** „B” z „Dzień B” — krótka nazwa dnia na liście ostatnich sesji. */
+export function dayShort(name: string): string {
+  return name.replace(/^dzień\s+/i, '') || name
+}
+
+/** T5: plan na sali bez RIR i skoku — „3 × 4–8 · 110 kg”. */
+export function planShort(it: { sets?: number | null; reps?: string | null; load?: string | null } | null | undefined): string {
+  if (!it) return ''
+  const head = `${it.sets ?? ''}${it.sets && it.reps ? ' × ' : ''}${it.reps ?? ''}`
+  const load = it.load?.trim() ? (loadKg(it.load) !== null && !/kg/i.test(it.load) ? `${it.load.trim()} kg` : it.load.trim()) : ''
+  return [head, load].filter(Boolean).join(' · ')
 }

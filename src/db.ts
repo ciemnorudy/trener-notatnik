@@ -94,6 +94,8 @@ export interface SetRow {
   side?: 'L' | 'R' | null       // K7: strona przy ćwiczeniu jednostronnym
   durationS?: number | null     // K7: ćwiczenia na czas
   note?: string | null          // K10: notatka do serii
+  /** T17: seria świadomie pominięta (bez wyniku). Tylko lokalnie — kontrakt jej nie eksportuje (brak powtórzeń i kg). */
+  skipped?: boolean
 }
 
 /** Ćwiczenie w sesji: serie + furtka (wariant, zdarzenia, notatka). */

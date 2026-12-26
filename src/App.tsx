@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from './data'
 import { useRoute, useTheme } from './ui'
@@ -32,6 +33,14 @@ export default function App() {
   const inboxCount = useLiveQuery(async () => (await data.inbox()).length + (await data.measurementInbox()).length, [], 0)
   const pending = useSyncEngine()
   const sync = useSyncState()
+  // P8: sesja zamyka się sama po AUTO_CLOSE_H h bez wpisu — sprawdzane przy starcie, powrocie do aplikacji i co 5 min
+  useEffect(() => {
+    const check = () => { if (document.visibilityState === 'visible') data.closeOpenSessions().catch(() => {}) }
+    check()
+    const t = window.setInterval(check, 5 * 60_000)
+    document.addEventListener('visibilitychange', check)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', check) }
+  }, [])
   const top = route[0] ?? ''
   const section = top === 's' ? '' : top
 

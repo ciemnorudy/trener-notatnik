@@ -1,5 +1,5 @@
 import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
-import { applyChecks, doneSets, levelKey, now, slug, uid } from './logic'
+import { AUTO_CLOSE_H, applyChecks, doneSets, hasSetData, incomplete, levelKey, now, slug, uid } from './logic'
 import { suspects } from './metrics'
 import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
 
@@ -307,11 +307,69 @@ export async function startSession(plan: Plan | undefined, dayId: string | null)
     // wariant zostaje do zmiany; bez historii — z planu, potem domyślny z biblioteki
     entries.push(newEntry(session, item.exerciseId, ex?.name, i, prev?.variant ?? item.variant ?? ex?.defaultVariant ?? null))
   }
+  await closeOpenSessions(Date.now(), true)
   await db.transaction('rw', db.sessions, db.entries, async () => {
     await db.sessions.add(session)
     await db.entries.bulkAdd(entries)
   })
   return session
+}
+
+/**
+ * P8: sesja zamyka się sama — przy starcie następnej (all) albo po AUTO_CLOSE_H godzinach bez wpisu.
+ * Koniec = chwila ostatniego wpisu. Sesja bez żadnego wyniku nie zostaje w historii (miękkie usunięcie ze śladem).
+ */
+export async function closeOpenSessions(nowMs = Date.now(), all = false): Promise<number> {
+  const open = (await db.sessions.toArray()).filter((s) => !s.deletedAt && s.source === 'app' && !s.endedAt)
+  let n = 0
+  for (const s of open) {
+    const last = new Date(s.updatedAt).getTime()
+    if (!all && nowMs - last < AUTO_CLOSE_H * 3600_000) continue
+    const entries = await sessionEntries(s.id)
+    const empty = !entries.some(hasData) && !entries.some((e) => e.events.length || e.note.trim()) && !s.note?.trim()
+    await db.transaction('rw', db.sessions, db.changes, async () => {
+      if (empty) {
+        await touchSession(s.id, { deletedAt: now() })
+        await db.changes.add({ at: now(), entity: 'session', entityId: s.id, before: 'aktywna', after: 'usunięta', device: device(), reason: 'pusta sesja zamknięta automatycznie' })
+      } else {
+        await touchSession(s.id, { endedAt: s.updatedAt })
+      }
+    })
+    n++
+  }
+  return n
+}
+
+/** T11 / P6: niepełne ćwiczenia sesji względem jej planu (pominięte serie i ćwiczenia się nie liczą). */
+export async function incompleteOf(sessionId: string): Promise<{ entry: Entry; name: string; done: number; expected: number }[]> {
+  const s = await db.sessions.get(sessionId)
+  if (!s?.planId) return []
+  const items = (await db.plans.get(s.planId))?.days.find((d) => d.id === s.dayId)?.items ?? []
+  const out: { entry: Entry; name: string; done: number; expected: number }[] = []
+  for (const e of await sessionEntries(sessionId)) {
+    const it = items.find((i) => i.exerciseId === e.exerciseId) ?? items.find((i) => i.alternatives?.some((a) => a.exerciseId === e.exerciseId))
+    const r = incomplete(e, it?.sets)
+    if (r) out.push({ entry: e, name: e.nameSnapshot ?? e.exerciseId, ...r })
+  }
+  return out
+}
+
+/** Poprzednia sesja tego samego dnia planu (zakończona), np. ostatni „Dzień B” przed dzisiejszym. */
+export async function previousSameDay(s: Session): Promise<Session | undefined> {
+  if (!s.dayId) return undefined
+  return (await sessionsDesc()).find((x) => x.id !== s.id && x.dayId === s.dayId && x.sortKey < s.sortKey && !!x.endedAt)
+}
+
+/** Jedna kratka serii (T15/T17): wartość, pominięcie albo wyczyszczenie. Zwraca poprzednie serie (do „Cofnij”). */
+export async function setSlot(entryId: string, idx: number, value: SetRow | 'skip' | null): Promise<SetRow[]> {
+  const e = await db.entries.get(entryId)
+  if (!e) throw new Error('Brak ćwiczenia')
+  const before = e.sets
+  const sets = [...e.sets]
+  while (sets.length <= idx) sets.push({ reps: null, kg: null })
+  sets[idx] = value === 'skip' ? { reps: null, kg: null, skipped: true } : value ?? { reps: null, kg: null }
+  await updateEntry(entryId, { sets })
+  return before
 }
 
 function newEntry(s: Session, exerciseId: string, name: string | undefined, order: number, variant: string | null): Entry {
@@ -448,7 +506,7 @@ export async function updateEntry(id: string, patch: EntryPatch, reason?: string
 /** Puste wiersze na końcu nie są seriami. */
 function trimSets(sets: SetRow[]): SetRow[] {
   const out = [...sets]
-  while (out.length && out[out.length - 1].reps === null && out[out.length - 1].kg === null) out.pop()
+  while (out.length && !hasSetData(out[out.length - 1])) out.pop()
   return out
 }
 

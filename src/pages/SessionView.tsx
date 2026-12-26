@@ -1,40 +1,135 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import { db } from '../db'
-import { doneSets, fmtSets, fmtTime, minutes, sessionLabel, suspectCount, exercisesN } from '../logic'
-import { go, useToast, useWakeLock } from '../ui'
+import { db, type Entry, type Exercise, type PlanItem, type SetRow } from '../db'
+import {
+  AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtSets, fmtTime, incomplete, minutes,
+  parseNum, planShort, sameSet, sessionLabel, slotCount, suspectCount, watermark,
+} from '../logic'
+import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
+
+interface Row { entry: Entry; ex?: Exercise; prev?: Entry; item: PlanItem | null; alt: boolean; mainName?: string }
+
+/** Przytrzymanie kratki (T15): ok. 0,45 s bez przesuwania palca. Zwykłe stuknięcie idzie dalej jako click. */
+function useLongPress(onLong: (key: string) => void) {
+  const timer = useRef(0)
+  const held = useRef(false)
+  const origin = useRef<{ x: number; y: number } | null>(null)
+  return {
+    bind: (key: string) => ({
+      onPointerDown: (ev: React.PointerEvent) => {
+        held.current = false
+        origin.current = { x: ev.clientX, y: ev.clientY }
+        clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => { held.current = true; navigator.vibrate?.(15); onLong(key) }, 450)
+      },
+      onPointerMove: (ev: React.PointerEvent) => {
+        const o = origin.current
+        if (o && Math.hypot(ev.clientX - o.x, ev.clientY - o.y) > 10) clearTimeout(timer.current)
+      },
+      onPointerUp: () => clearTimeout(timer.current),
+      onPointerCancel: () => clearTimeout(timer.current),
+      onContextMenu: (ev: React.MouseEvent) => ev.preventDefault(),
+    }),
+    /** Czy ostatni click był końcem przytrzymania (wtedy go ignorujemy). */
+    consume: () => { const h = held.current; held.current = false; return h },
+  }
+}
 
 export default function SessionView({ id }: { id: string }) {
   const session = useLiveQuery(() => db.sessions.get(id), [id])
   const entries = useLiveQuery(() => data.sessionEntries(id), [id], [])
-  const exercises = useLiveQuery(() => data.exerciseMap(), [])
-  const prevs = useLiveQuery(
-    async () => {
-      const s = await db.sessions.get(id)
-      if (!s) return new Map()
-      const list = await data.sessionEntries(id)
-      const out = new Map<string, string>()
-      for (const e of list) {
-        const p = await data.previousEntry(e.exerciseId, s.sortKey)
-        if (p) out.set(e.id, fmtSets(p.sets) + (p.variant && p.variant !== e.variant ? ` · ${p.variant}` : ''))
-      }
-      return out
-    },
-    [id, entries.length],
-  )
-  const allNames = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
+  const rows = useLiveQuery(async (): Promise<Row[]> => {
+    const s = await db.sessions.get(id)
+    if (!s) return []
+    const list = await data.sessionEntries(id)
+    const exs = await data.exerciseMap()
+    const items = s.planId ? (await db.plans.get(s.planId))?.days.find((d) => d.id === s.dayId)?.items ?? [] : []
+    const out: Row[] = []
+    for (const entry of list) {
+      const main = items.find((i) => i.exerciseId === entry.exerciseId)
+      const via = main ? undefined : items.find((i) => i.alternatives?.some((a) => a.exerciseId === entry.exerciseId))
+      out.push({
+        entry, ex: exs.get(entry.exerciseId), prev: await data.previousEntry(entry.exerciseId, s.sortKey),
+        item: main ?? via ?? null, alt: !!via, mainName: via ? exs.get(via.exerciseId)?.name : undefined,
+      })
+    }
+    return out
+  }, [id, entries])
+  const back = useLiveQuery(async () => {
+    const s = await db.sessions.get(id)
+    if (!s || s.endedAt) return null
+    const prev = await data.previousSameDay(s)
+    if (!prev) return null
+    const inc = await data.incompleteOf(prev.id)
+    return inc.length ? { session: prev, inc } : null
+  }, [id])
+  const [acked, setAcked] = useSetting<string[]>('incompleteAck', [])
+  const [hintOff, setHintOff] = useSetting('hint.slots', false)
   const [adding, setAdding] = useState('')
   const [note, setNote] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ row: Row; idx: number } | null>(null)
+  const [edit, setEdit] = useState<{ row: Row; idx: number; reps: string; load: string } | null>(null)
+  const allNames = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const toast = useToast()
+  const lp = useLongPress((key) => {
+    const [eid, i] = key.split(':')
+    const row = rows?.find((r) => r.entry.id === eid)
+    if (row) setMenu({ row, idx: Number(i) })
+  })
   useWakeLock(!!session && !session.endedAt)
 
-  if (session === undefined) return null
+  if (session === undefined || rows === undefined) return null
   if (!session || session.deletedAt) return <div className="empty">Nie ma takiej sesji. <a href="#/">Start</a></div>
 
-  const done = entries.filter((e) => doneSets(e.sets).length > 0 || e.events.includes('Skip') || (e.mode === 'text' && !!e.text?.trim()))
-  const nSets = entries.reduce((n, e) => n + (e.mode === 'text' ? 0 : doneSets(e.sets).length), 0)
   const open = !session.endedAt
+  const mode = (r: Row) => r.ex?.mode ?? 'weight'
+  const wmOf = (r: Row, i: number) => watermark(mode(r), r.alt ? null : r.item, r.prev?.sets ?? null, i)
+  const countOf = (r: Row) => slotCount(r.alt ? null : r.item?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets)
+  const nameOf = (r: Row) => r.ex?.name ?? r.entry.nameSnapshot ?? r.entry.exerciseId
+  const skippedEx = (e: Entry) => e.events.includes('Skip') && !doneSets(e.sets).length
+
+  const undoTo = (entryId: string, before: SetRow[]) => () => data.updateEntry(entryId, { sets: before })
+
+  const openEdit = (r: Row, i: number) => {
+    const cur = r.entry.sets[i]
+    const has = !!cur && doneSets([cur]).length > 0
+    setMenu(null)
+    setEdit({ row: r, idx: i, reps: has ? String(cur.reps) : '', load: has ? (mode(r) === 'assist' ? cur.assist ?? '' : fmtNum(cur.kg)) : '' })
+  }
+
+  const tap = async (r: Row, i: number) => {
+    if (lp.consume()) return
+    const cur = r.entry.sets[i]
+    if (cur && (doneSets([cur]).length || cur.skipped)) return setMenu({ row: r, idx: i })
+    const wm = wmOf(r, i)
+    if (!wm) return openEdit(r, i)
+    const before = await data.setSlot(r.entry.id, i, wm)
+    if (!hintOff) setHintOff(true)
+    toast({ text: `${nameOf(r)} · seria ${i + 1}: ${fmtSet(wm)}`, undo: undoTo(r.entry.id, before) })
+  }
+
+  const saveEdit = async () => {
+    if (!edit) return
+    const r = edit.row, wm = wmOf(r, edit.idx)
+    const reps = parseNum(edit.reps) ?? wm?.reps ?? null
+    if (reps === null) return
+    const set: SetRow = mode(r) === 'assist'
+      ? { reps, kg: null, assist: edit.load.trim() || wm?.assist || null }
+      : { reps, kg: edit.load.trim() ? parseNum(edit.load) : wm?.kg ?? null }
+    const before = await data.setSlot(r.entry.id, edit.idx, set)
+    setEdit(null)
+    toast({ text: `${nameOf(r)} · seria ${edit.idx + 1}: ${fmtSet(set)}`, undo: undoTo(r.entry.id, before) })
+  }
+
+  const menuAct = async (act: 'skip' | 'clear') => {
+    if (!menu) return
+    const cur = menu.row.entry.sets[menu.idx]
+    const value = act === 'skip' && !cur?.skipped ? 'skip' : null
+    const before = await data.setSlot(menu.row.entry.id, menu.idx, value)
+    toast({ text: `${nameOf(menu.row)} · seria ${menu.idx + 1}: ${value ? 'pominięta' : 'wyczyszczona'}`, undo: undoTo(menu.row.entry.id, before) })
+    setMenu(null)
+  }
 
   const add = async () => {
     if (!adding.trim()) return
@@ -43,62 +138,106 @@ export default function SessionView({ id }: { id: string }) {
     go(`/s/${id}/e/${e.id}`)
   }
 
-  const finish = async () => {
-    await data.finishSession(id)
-    toast({ text: 'Sesja zakończona', undo: () => data.reopenSession(id) })
-  }
-
   const remove = async () => {
     await data.deleteSession(id)
     go('/')
     toast({ text: 'Sesja usunięta', undo: () => data.restoreSession(id) })
   }
 
+  // pasek postępu (P3): każda seria sesji, kolejność dowolna
+  const segs = rows.flatMap((r) => {
+    const n = countOf(r)
+    if (skippedEx(r.entry)) return Array<string>(n).fill('s')
+    if (r.entry.mode === 'text') return Array<string>(n).fill(r.entry.text?.trim() ? 'f' : '')
+    return Array.from({ length: n }, (_, i) => { const s = r.entry.sets[i]; return s?.skipped ? 's' : s && doneSets([s]).length ? 'f' : '' })
+  })
+  const nSets = entries.reduce((n, e) => n + (e.mode === 'text' ? 0 : doneSets(e.sets).length), 0)
+  const done = entries.filter((e) => doneSets(e.sets).length > 0 || e.events.includes('Skip') || (e.mode === 'text' && !!e.text?.trim()))
+  const showBack = !!back && !acked.includes(back.session.id)
+
   return (
     <div className="stack" style={{ maxWidth: 640 }}>
       <a className="back" href={open ? '#/' : '#/historia'}>‹ {open ? 'Start' : 'Historia'}</a>
-      <div className="row">
+      <div className="row" style={{ alignItems: 'baseline' }}>
         <h1 style={{ margin: 0 }}>{session.dayName}</h1>
-        {open ? <span className="pill"><span className="dot" />w trakcie</span> : <span className="pill">zakończona</span>}
+        <span className="sub">{open && session.startedAt ? `od ${fmtTime(session.startedAt)}` : sessionLabel(session)}</span>
       </div>
-      <div className="sub">
-        {sessionLabel(session)}
-        {session.startedAt && ` · start ${fmtTime(session.startedAt)}`}
-        {session.endedAt && session.startedAt && ` · koniec ${fmtTime(session.endedAt)}`}
-        {' · '}{done.length} z {exercisesN(entries.length)} · {nSets} serii
+      <div className="prog" role="img" aria-label={`${segs.filter((x) => x === 'f').length} z ${segs.length} serii`}>
+        {segs.map((x, i) => <i key={i} className={x} />)}
       </div>
+
+      {open && !hintOff && (
+        <div className="hint row">
+          <span>Stuknij kratkę: seria jak plan. Przytrzymaj: zmień liczby albo pomiń serię.</span>
+          <button className="linkbtn" aria-label="Zamknij podpowiedź" onClick={() => setHintOff(true)}>×</button>
+        </div>
+      )}
+
+      {open && showBack && back && (
+        <div className="callout">
+          Ostatni {back.session.dayName} ({back.session.startedAt ? fmtDate(back.session.startedAt) : sessionLabel(back.session)}):{' '}
+          <b>{back.inc.map((x) => `${x.name.toLowerCase()} ${x.done} z ${x.expected} serii`).join(', ')}.</b>{' '}
+          <a href={`#/s/${back.session.id}`}>Uzupełnij</a> ·{' '}
+          <button className="linkbtn" onClick={() => setAcked([...acked, back.session.id])}>tak było</button>
+        </div>
+      )}
 
       {!open && session.source === 'app' && (
         <div className="panel">
           <h2>Sesja zapisana</h2>
           <div className="stat"><span>Ćwiczenia</span><b>{done.length} z {entries.length}</b></div>
           <div className="stat"><span>Serie</span><b>{nSets}</b></div>
-          <div className="stat"><span>Notatki</span><b>{entries.filter((e) => e.note.trim()).length}</b></div>
           <div className="stat"><span>Wymaga uwagi</span><b>{suspectCount(entries)}</b></div>
-          {minutes(session) !== null && <div className="stat"><span>Czas</span><b>{minutes(session)} min</b></div>}
-          <p className="sub">Dane są w tym urządzeniu. Poprawki tej sesji trafiają do historii zmian.</p>
+          {!!minutes(session) && <div className="stat"><span>Czas</span><b>{minutes(session)} min</b></div>}
+          <p className="sub">Poprawki tej sesji trafiają do historii zmian.</p>
         </div>
       )}
 
-      {entries.map((e) => {
-        const ex = exercises?.get(e.exerciseId)
-        const today = e.mode === 'text' && e.text?.trim() ? e.text.trim() : fmtSets(e.sets)
+      {rows.map((r) => {
+        const e = r.entry
+        const sk = skippedEx(e)
+        const inc = !open && !r.alt ? incomplete(e, r.item?.sets) : null
         const sus = e.mode !== 'text' && e.sets.some((s) => s.flag === 'suspect')
+        const plan = r.alt ? `w miejsce: ${r.mainName ?? '—'}` : planShort(r.item)
+        const meta = [plan, r.prev ? `ostatnio ${fmtSets(r.prev.sets)}` : 'pierwszy raz'].filter(Boolean).join(' · ')
+        const others = e.events.filter((x) => x !== 'Skip')
         return (
-          <button key={e.id} className={`card ${today ? 'done' : ''}`} onClick={() => go(`/s/${id}/e/${e.id}`)}>
-            <div className="row">
-              <span className="exn">{ex?.name ?? e.nameSnapshot ?? e.exerciseId}{e.variant ? ` · ${e.variant}` : ''}</span>
-              {sus ? <span className="pill warn">!</span> : today ? <span className="check">✓</span> : null}
-            </div>
-            {today ? <div className="prev">dziś: {today}</div> : e.events.length ? null : (
-              <div className="prev">{prevs?.get(e.id) ? `poprzednio: ${prevs.get(e.id)}` : 'pierwszy raz'}</div>
-            )}
+          <div key={e.id} className={`card ex ${sk ? 'skipped' : ''}`}>
+            <a className="ct" href={`#/s/${id}/e/${e.id}`}>
+              <span className="exn">{nameOf(r)}{e.variant ? <span className="sub"> · {e.variant}</span> : null}</span>
+              {sk && <span className="sub">pominięte</span>}
+              {inc && <span className="pill warn">niepełne {inc.done} z {inc.expected}</span>}
+              {sus && <span className="pill warn">!</span>}
+              <span className="more" aria-hidden>›</span>
+            </a>
+            {!sk && <div className="prev">{meta}</div>}
             {e.swappedFrom && <div className="prev">zamiast: {e.swappedFrom}</div>}
-            {e.events.length > 0 && <div className="prev">{e.events.join(' · ')}</div>}
+            {!sk && (e.mode === 'text' ? (
+              <a className="prev" href={`#/s/${id}/e/${e.id}`}>dziś: {e.text?.trim() || 'zapis tekstem, pusty'}</a>
+            ) : (
+              <div className="slots">
+                {Array.from({ length: countOf(r) }, (_, i) => {
+                  const s = e.sets[i]
+                  const wm = wmOf(r, i)
+                  const isDone = !!s && doneSets([s]).length > 0
+                  const cls = s?.skipped ? 'x' : !isDone ? '' : s.flag === 'suspect' ? 'w' : sameSet(s, wm) ? 'f' : 'ed'
+                  const label = s?.skipped ? 'pominięta' : isDone ? fmtSet(s) : wm ? fmtSet(wm) : `seria ${i + 1}`
+                  return (
+                    <button key={i} className={`slot ${cls}`} {...lp.bind(`${e.id}:${i}`)} onClick={() => tap(r, i)}
+                      aria-label={`${nameOf(r)}, seria ${i + 1}: ${isDone ? fmtSet(s) : s?.skipped ? 'pominięta' : 'pusta'}`}>
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+            {others.length > 0 && <div className="prev">{others.map(eventLabel).join(' · ')}</div>}
             {e.note && <div className="prev">„{e.note}”</div>}
-          </button>
+          </div>
         )
       })}
+
+      {open && <div className="sub" style={{ textAlign: 'center' }}>Sesja zamknie się sama po {AUTO_CLOSE_H} h bez wpisu.</div>}
 
       <div className="stack">
         <h3 style={{ margin: 0 }}>Notatka do sesji</h3>
@@ -114,11 +253,42 @@ export default function SessionView({ id }: { id: string }) {
         <datalist id="all-exercises">{allNames?.map((n) => <option key={n} value={n} />)}</datalist>
       </div>
 
-      {open ? (
-        <button className="btn primary block" onClick={finish}>Zakończ sesję</button>
-      ) : (
-        <button className="btn ghost danger" onClick={remove}>Usuń sesję</button>
-      )}
+      <div className="sub">{exercisesN(entries.length)} · {nSets} serii</div>
+      {!open && <button className="btn ghost danger" onClick={remove}>Usuń sesję</button>}
+
+      {menu && (() => {
+        const cur = menu.row.entry.sets[menu.idx]
+        const filled = !!cur && doneSets([cur]).length > 0
+        return (
+          <BottomSheet title={`${nameOf(menu.row)} · seria ${menu.idx + 1}`} onClose={() => setMenu(null)}>
+            <div className="menu">
+              <button onClick={() => openEdit(menu.row, menu.idx)}>Zmień liczby</button>
+              <button onClick={() => menuAct('skip')}>{cur?.skipped ? 'Cofnij pominięcie' : 'Pomiń serię'}</button>
+              {filled && <button onClick={() => menuAct('clear')}>Wyczyść</button>}
+            </div>
+          </BottomSheet>
+        )
+      })()}
+
+      {edit && (() => {
+        const r = edit.row, wm = wmOf(r, edit.idx), m = mode(r)
+        return (
+          <BottomSheet title={nameOf(r)} aside={`seria ${edit.idx + 1}`} onClose={() => setEdit(null)}>
+            <div className="vals">
+              <label className="lbl">powtórzenia
+                <input className="num" inputMode="numeric" autoFocus value={edit.reps} placeholder={wm?.reps != null ? String(wm.reps) : ''}
+                  onChange={(ev) => setEdit({ ...edit, reps: ev.target.value })} onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()} />
+              </label>
+              <label className="lbl">{m === 'assist' ? 'guma' : m === 'bodyweight' ? '+kg' : 'kg'}
+                <input className={`num ${m === 'assist' ? 'txt' : ''}`} inputMode={m === 'assist' ? 'text' : 'decimal'} value={edit.load}
+                  placeholder={m === 'assist' ? wm?.assist ?? 'guma' : wm?.kg != null ? fmtNum(wm.kg) : m === 'bodyweight' ? '—' : ''}
+                  onChange={(ev) => setEdit({ ...edit, load: ev.target.value })} onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()} />
+              </label>
+            </div>
+            <button className="btn primary block" onClick={saveEdit} disabled={!edit.reps.trim() && wm?.reps == null}>Zapisz</button>
+          </BottomSheet>
+        )
+      })()}
     </div>
   )
 }

@@ -101,3 +101,22 @@ export function download(name: string, content: string, type: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+
+// ---------- panel od dołu ekranu (podgląd sesji, menu serii, wpis liczb) ----------
+
+export function BottomSheet({ title, aside, onClose, children }: { title: ReactNode; aside?: ReactNode; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', k)
+    return () => document.removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <div className="bs-wrap" onClick={onClose}>
+      <div className="bs" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="bs-grab" aria-hidden />
+        <div className="row bs-head"><h3 style={{ margin: 0 }}>{title}</h3>{aside && <span className="sub">{aside}</span>}</div>
+        {children}
+      </div>
+    </div>
+  )
+}
