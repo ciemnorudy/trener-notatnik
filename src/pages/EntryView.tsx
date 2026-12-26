@@ -9,6 +9,8 @@ import {
 } from '../logic'
 import { BottomSheet, useToast, useWakeLock } from '../ui'
 import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
+import { modeShort } from '../setup'
+import { ModeSheet } from './SetupParts'
 
 interface Row { reps: string; kg: string; assist: string; skipped?: boolean }
 
@@ -58,6 +60,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const [swapTo, setSwapTo] = useState<string | null>(null)
   const [quick, setQuick] = useState('')
   const [maxOpen, setMaxOpen] = useState(false)
+  const [modeOpen, setModeOpen] = useState(false)
   const names = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const inited = useRef<string | null>(null)
   const toast = useToast()
@@ -135,6 +138,9 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     <div className="stack" style={{ maxWidth: 560 }}>
       <a className="back" href={`#/s/${sessionId}`}>‹ {session.dayName}</a>
       <h1 style={{ marginBottom: 0 }}>{exercise?.name ?? entry.nameSnapshot ?? entry.exerciseId}</h1>
+      {exercise && (
+        <div className="sub">Zapis: {modeShort(exercise.mode)} · <button className="linkbtn acc" onClick={() => setModeOpen(true)}>Zapisujesz inaczej? Zmień sposób zapisu</button></div>
+      )}
       {entry.swappedFrom && (
         <div className="line">
           <span className="sub">zamiast: {entry.swappedFrom}</span>
@@ -278,6 +284,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
         </div>
       </details>
       {maxOpen && base && <MaxSheet base={base} onClose={() => setMaxOpen(false)} />}
+      {modeOpen && exercise && <ModeSheet exercise={exercise} inSession={!closed} onClose={() => setModeOpen(false)} />}
     </div>
   )
 }

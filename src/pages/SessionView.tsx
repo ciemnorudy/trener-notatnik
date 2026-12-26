@@ -4,8 +4,9 @@ import * as data from '../data'
 import { db, type Entry, type Exercise, type PlanItem, type SetRow } from '../db'
 import {
   AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtTime, incomplete, minutes,
-  fmtSetLong, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark,
+  fmtSetLong, needsKg, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg,
 } from '../logic'
+import { ExerciseAdder } from './SetupParts'
 import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
 
 interface Row { entry: Entry; ex?: Exercise; prev?: Entry; item: PlanItem | null; alt: boolean; mainName?: string }
@@ -66,12 +67,10 @@ export default function SessionView({ id }: { id: string }) {
   }, [id])
   const [acked, setAcked] = useSetting<string[]>('incompleteAck', [])
   const [hintOff, setHintOff] = useSetting('hint.slots', false)
-  const [adding, setAdding] = useState('')
   const [confirmDrop, setConfirmDrop] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ row: Row; idx: number } | null>(null)
   const [edit, setEdit] = useState<{ row: Row; idx: number; reps: string; load: string } | null>(null)
-  const allNames = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const toast = useToast()
   const lp = useLongPress((key) => {
     const [eid, i] = key.split(':')
@@ -85,7 +84,9 @@ export default function SessionView({ id }: { id: string }) {
 
   const open = !session.endedAt
   const mode = (r: Row) => r.ex?.mode ?? 'weight'
-  const wmOf = (r: Row, i: number) => watermark(mode(r), r.alt ? null : r.item, r.prev?.sets ?? null, i)
+  /** Znak wodny; w trybie kg × powt. bez ciężaru bierze kg z serii wpisanej dziś (B12). */
+  const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.alt ? null : r.item, r.prev?.sets ?? null, i), mode(r), r.entry.sets, i)
+  const wmLabel = (r: Row, wm: SetRow) => (needsKg(mode(r), wm) ? `${wm.reps}×? kg` : fmtSet(wm))
   const countOf = (r: Row) => slotCount(r.alt ? null : r.item?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets)
   const nameOf = (r: Row) => r.ex?.name ?? r.entry.nameSnapshot ?? r.entry.exerciseId
   const skippedEx = (e: Entry) => e.events.includes('Skip') && !doneSets(e.sets).length
@@ -104,7 +105,8 @@ export default function SessionView({ id }: { id: string }) {
     const cur = r.entry.sets[i]
     if (cur && (doneSets([cur]).length || cur.skipped)) return setMenu({ row: r, idx: i })
     const wm = wmOf(r, i)
-    if (!wm) return openEdit(r, i)
+    // B12: bez kilogramów kratka nie zapisuje „seria 1: 6” — otwiera wpis
+    if (!wm || needsKg(mode(r), wm)) return openEdit(r, i)
     const before = await data.setSlot(r.entry.id, i, wm)
     if (!hintOff) setHintOff(true)
     toast({ text: `${nameOf(r)} · seria ${i + 1}: ${fmtSet(wm)}`, undo: undoTo(r.entry.id, before) })
@@ -132,10 +134,10 @@ export default function SessionView({ id }: { id: string }) {
     setMenu(null)
   }
 
-  const add = async () => {
-    if (!adding.trim()) return
-    const e = await data.addExerciseToSession(id, adding)
-    setAdding('')
+  /** B9: nowe ćwiczenie dostaje sposób zapisu wybrany przy dodaniu (domyślnie kg × powt.). */
+  const add = async (name: string, m: Exercise['mode'], existing: Exercise | null) => {
+    if (!existing) await data.ensureExercise(name, m)
+    const e = await data.addExerciseToSession(id, name)
     go(`/s/${id}/e/${e.id}`)
   }
 
@@ -155,6 +157,8 @@ export default function SessionView({ id }: { id: string }) {
   /** Buglog #1: koniec sesji świadomie — zapis albo porzucenie (porzucona = usunięta, z „Cofnij”). */
   const finish = async () => {
     await data.finishSession(id)
+    // B14/D5: tylko gdy sesja różni się od planu — pytanie „przenieść do planu?”
+    if (await data.sessionDiffs(id)) return go(`/s/${id}/po`)
     go('/')
     toast({ text: 'Sesja zapisana', undo: () => data.reopenSession(id).then(() => go(`/s/${id}`)) })
   }
@@ -190,7 +194,7 @@ export default function SessionView({ id }: { id: string }) {
 
       {open && !hintOff && (
         <div className="hint row">
-          <span>Stuknij kratkę: seria jak plan. Przytrzymaj: zmień liczby albo pomiń serię.</span>
+          <span>Stuknij kratkę: zapisze serię z podpowiedzi. Kratka „? kg” otwiera wpis ciężaru. Przytrzymaj: zmień liczby albo pomiń serię.</span>
           <button className="linkbtn" aria-label="Zamknij podpowiedź" onClick={() => setHintOff(true)}>×</button>
         </div>
       )}
@@ -248,7 +252,7 @@ export default function SessionView({ id }: { id: string }) {
                   const wm = wmOf(r, i)
                   const isDone = !!s && doneSets([s]).length > 0
                   const cls = s?.skipped ? 'x' : !isDone ? '' : s.flag === 'suspect' ? 'w' : sameSet(s, wm) ? 'f' : 'ed'
-                  const label = s?.skipped ? 'pominięta' : isDone ? fmtSet(s) : wm ? fmtSet(wm) : `seria ${i + 1}`
+                  const label = s?.skipped ? 'pominięta' : isDone ? fmtSet(s) : wm ? wmLabel(r, wm) : `seria ${i + 1}`
                   return (
                     <button key={i} className={`slot ${cls}`} {...lp.bind(`${e.id}:${i}`)} onClick={() => tap(r, i)}
                       aria-label={`${nameOf(r)}, seria ${i + 1}: ${isDone ? fmtSet(s) : s?.skipped ? 'pominięta' : 'pusta'}`}>
@@ -273,12 +277,7 @@ export default function SessionView({ id }: { id: string }) {
           onBlur={() => { if (note !== null) data.setSessionNote(id, note.trim()); setNote(null) }} />
       </div>
 
-      <div className="row" style={{ gap: 8 }}>
-        <input className="field" list="all-exercises" placeholder="+ dodaj ćwiczenie" value={adding}
-          onChange={(ev) => setAdding(ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && add()} />
-        <button className="btn" onClick={add} disabled={!adding.trim()}>Dodaj</button>
-        <datalist id="all-exercises">{allNames?.map((n) => <option key={n} value={n} />)}</datalist>
-      </div>
+      <ExerciseAdder onAdd={add} placeholder="+ dodaj ćwiczenie" compact />
 
       <div className="sub">{exercisesN(entries.length)} · {nSets} serii</div>
       {!open && <button className="btn ghost danger" onClick={remove}>Usuń sesję</button>}
@@ -306,20 +305,21 @@ export default function SessionView({ id }: { id: string }) {
       })()}
 
       {edit && (() => {
-        const r = edit.row, wm = wmOf(r, edit.idx), m = mode(r)
+        const r = edit.row, wm = wmOf(r, edit.idx), m = mode(r), askKg = needsKg(m, wm) && !edit.load
         return (
           <BottomSheet title={nameOf(r)} aside={`seria ${edit.idx + 1}`} onClose={() => setEdit(null)}>
             <div className="vals">
               <label className="lbl">powtórzenia
-                <input className="num" inputMode="numeric" autoFocus value={edit.reps} placeholder={wm?.reps != null ? String(wm.reps) : ''}
+                <input className="num" inputMode="numeric" autoFocus={!askKg} value={edit.reps} placeholder={wm?.reps != null ? String(wm.reps) : ''}
                   onChange={(ev) => setEdit({ ...edit, reps: ev.target.value })} onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()} />
               </label>
               <label className="lbl">{m === 'assist' ? 'guma' : m === 'bodyweight' ? '+kg' : 'kg'}
-                <input className={`num ${m === 'assist' ? 'txt' : ''}`} inputMode={m === 'assist' ? 'text' : 'decimal'} value={edit.load}
+                <input className={`num ${m === 'assist' ? 'txt' : ''}`} inputMode={m === 'assist' ? 'text' : 'decimal'} autoFocus={askKg} value={edit.load}
                   placeholder={m === 'assist' ? wm?.assist ?? 'guma' : wm?.kg != null ? fmtNum(wm.kg) : m === 'bodyweight' ? '—' : ''}
                   onChange={(ev) => setEdit({ ...edit, load: ev.target.value })} onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()} />
               </label>
             </div>
+            {askKg && <small className="sub">Wpisz ciężar tej serii. Kolejne kratki tej sesji podpowiedzą ten sam.</small>}
             <button className="btn primary block" onClick={saveEdit} disabled={!edit.reps.trim() && wm?.reps == null}>Zapisz</button>
           </BottomSheet>
         )

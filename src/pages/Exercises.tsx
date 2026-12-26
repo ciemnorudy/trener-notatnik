@@ -1,23 +1,24 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Exercise, type ExerciseMode } from '../db'
 import { levelKey } from '../logic'
-import { useToast } from '../ui'
+import { go, useToast } from '../ui'
+import { MODE_OPTIONS } from '../setup'
 import { PlanTabs } from './Plans'
 
-export const MODES: { id: ExerciseMode; label: string; help: string }[] = [
-  { id: 'weight', label: 'ciężar × powt.', help: 'Na sali wpisujesz powtórzenia i kilogramy.' },
-  { id: 'bodyweight', label: 'masa ciała', help: 'Powtórzenia; kilogramy tylko, gdy dokładasz ciężar.' },
-  { id: 'assist', label: 'z gumą', help: 'Powtórzenia i opis wspomagania (np. czerwona guma) zamiast kilogramów.' },
-]
+/** Jedna lista sposobów zapisu w całej aplikacji (B9, B13, B18). */
+export const MODES: { id: ExerciseMode; label: string; help: string }[] = MODE_OPTIONS
 const modeLabel = (m?: ExerciseMode) => MODES.find((x) => x.id === (m ?? 'weight'))!.label
 
 interface Form { name: string; mode: ExerciseMode; counterweight: boolean; levels: string; defaultVariant: string; note: string }
 const toForm = (e?: Exercise): Form => ({ name: e?.name ?? '', mode: e?.mode ?? 'weight', counterweight: !!e?.counterweight, levels: (e?.levels ?? []).join('\n'), defaultVariant: e?.defaultVariant ?? '', note: e?.note ?? '' })
 const levelLines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
 
-export default function Exercises() {
+const LIST = '/plan/cwiczenia'
+
+/** Biblioteka ćwiczeń; z `id` — ustawienia jednego ćwiczenia jako osobny ekran (B18). `nowe` = nowe ćwiczenie. */
+export default function Exercises({ id }: { id?: string }) {
   const list = useLiveQuery(() => data.exerciseList(), [])
   const usage = useLiveQuery(() => data.exerciseUsage(), [])
   const variants = useLiveQuery(async () => {
@@ -40,6 +41,14 @@ export default function Exercises() {
   const [err, setErr] = useState<string | null>(null)
   const [split, setSplit] = useState<{ variants: string[]; to: string } | null>(null)
   const toast = useToast()
+  const isNewRoute = !!id && id.startsWith('nowe')
+  // ekran ustawień: formularz z ćwiczenia, gdy biblioteka się wczyta
+  useEffect(() => {
+    if (!id || !list || editing !== null) return
+    if (isNewRoute) { setEditing('new'); setForm(toForm({ name: new URLSearchParams(id.split('?')[1] ?? '').get('nazwa') ?? '' } as Exercise)); return }
+    const e = list.find((x) => x.id === id)
+    if (e) { setEditing(e.id); setForm(toForm(e)) }
+  }, [id, list, editing, isNewRoute])
   if (!list) return null
 
   const query = q.trim().toLowerCase()
@@ -47,19 +56,14 @@ export default function Exercises() {
   const active = list.filter((e) => !e.archivedAt && match(e))
   const archived = list.filter((e) => e.archivedAt && match(e))
 
-  const edit = (e?: Exercise) => {
-    setErr(null)
-    setSplit(null)
-    setEditing(e?.id ?? 'new')
-    setForm(toForm(e ?? ({ name: q.trim() } as Exercise)))
-  }
+  const edit = (e?: Exercise) => go(e ? `${LIST}/${encodeURIComponent(e.id)}` : `${LIST}/nowe${q.trim() ? `?nazwa=${encodeURIComponent(q.trim())}` : ''}`)
   const save = async () => {
     setErr(null)
     try {
       const ex = await data.saveExercise(editing === 'new' ? null : editing, {
         name: form.name, mode: form.mode, counterweight: form.counterweight, levels: levelLines(form.levels), defaultVariant: form.defaultVariant, note: form.note,
       })
-      setEditing(null)
+      go(LIST)
       toast({ text: `Zapisano: ${ex.name}` })
     } catch (x) {
       setErr((x as Error).message)
@@ -67,7 +71,7 @@ export default function Exercises() {
   }
   const archive = async (e: Exercise, on: boolean) => {
     await data.setExerciseArchived(e.id, on)
-    setEditing(null)
+    go(LIST)
     toast({ text: on ? `„${e.name}” w archiwum — historia zostaje` : `Przywrócono „${e.name}”` })
   }
 
@@ -78,7 +82,7 @@ export default function Exercises() {
     try {
       const r = await data.moveVariantToExercise(e.id, split.variants, split.to)
       setSplit(null)
-      setEditing(null)
+      go(LIST)
       toast({ text: `Przeniesiono ${r.moved} ${r.moved === 1 ? 'zapis' : 'zapisów'} do „${r.to.name}”. Sposób zapisu ustawisz w jego ustawieniach.` })
     } catch (x) {
       setErr((x as Error).message)
@@ -104,14 +108,14 @@ export default function Exercises() {
       {form.mode === 'weight' && (
         <label className="toggle">
           <input type="checkbox" checked={form.counterweight} onChange={(x) => setForm({ ...form, counterweight: x.target.checked })} />
-          <span>Kilogramy odciążają<small> · maszyna z przeciwwagą, np. podciąganie: mniej kg = mniej pomocy</small></span>
+          <span>Kilogramy odciążają<small> · włącz, gdy kg pomagają, np. maszyna do podciągania z przeciwwagą. Wtedy mniej kg oznacza postęp.</small></span>
         </label>
       )}
       {form.mode === 'assist' && (() => {
         const have = levelLines(form.levels).map((l) => levelKey(l))
         const unused = [...(e ? assists?.get(e.id) ?? [] : [])].filter((a) => levelKey(a) && !have.includes(levelKey(a)))
         return (
-          <label className="lbl"><span>Kolejność gum<small> · po jednej w wierszu, od najłatwiejszej do najtrudniejszej. Wykres pokaże najtrudniejszą gumę z sesji. Opcjonalne.</small></span>
+          <label className="lbl"><span>Kolejność gum<small> · od najłatwiejszej do najtrudniejszej, po jednej w wierszu, np. czarna (najwięcej pomocy), potem fioletowa, czerwona. Wykres pokaże najtrudniejszą gumę z sesji. Opcjonalne.</small></span>
             <textarea className="field" rows={Math.max(3, levelLines(form.levels).length + 1)} placeholder={'np.\nczarna\nfioletowa\nczerwona'}
               value={form.levels} onChange={(x) => setForm({ ...form, levels: x.target.value })} />
             {unused.length > 0 && (
@@ -124,7 +128,7 @@ export default function Exercises() {
           </label>
         )
       })()}
-      <label className="lbl"><span>Domyślny wariant<small> · gdy nie ma jeszcze historii, np. „Smith”</small></span>
+      <label className="lbl"><span>Domyślny wariant<small> · gdy nie ma jeszcze historii, np. „na suwnicy Smitha” albo „z pasem”</small></span>
         <input className="field" list="ex-variants" value={form.defaultVariant} onChange={(x) => setForm({ ...form, defaultVariant: x.target.value })} />
         <datalist id="ex-variants">{[...(e ? variants?.get(e.id) ?? [] : [])].map((v) => <option key={v} value={v} />)}</datalist>
       </label>
@@ -134,7 +138,7 @@ export default function Exercises() {
       {err && <div className="warnbox" role="alert">{err}</div>}
       <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
         <button className="btn primary" onClick={save}>Zapisz</button>
-        <button className="btn ghost" onClick={() => setEditing(null)}>Anuluj</button>
+        <a className="btn ghost" href={`#${LIST}`}>Anuluj</a>
         {e && (e.archivedAt
           ? <button className="btn ghost" onClick={() => archive(e, false)}>Przywróć</button>
           : <button className="btn ghost danger" onClick={() => archive(e, true)}>Do archiwum</button>)}
@@ -169,11 +173,23 @@ export default function Exercises() {
   const row = (e: Exercise) => {
     const u = usage?.get(e.id)
     const bits = [modeLabel(e.mode), e.counterweight ? 'kg = odciążenie' : null, e.mode === 'assist' && e.levels?.length ? `gumy: ${e.levels.join(' → ')}` : null, e.defaultVariant, u?.plans.length ? `w planie: ${u.plans.join(', ')}` : null, u?.entries ? `${u.entries}× w historii` : null]
-    return editing === e.id ? <div key={e.id}>{editor(e)}</div> : (
+    return (
       <button key={e.id} className="exrow" onClick={() => edit(e)}>
         <span className="n">{e.name}</span>
         <small>{bits.filter(Boolean).join(' · ')}</small>
       </button>
+    )
+  }
+
+  if (id) {
+    const e = isNewRoute ? undefined : list.find((x) => x.id === id)
+    if (!isNewRoute && !e) return <div className="panel empty">Nie ma takiego ćwiczenia. <a href={`#${LIST}`}>Wróć do biblioteki</a></div>
+    if (editing === null) return null
+    return (
+      <div className="stack" style={{ maxWidth: 640 }}>
+        <a className="back" href={`#${LIST}`}>‹ Ćwiczenia</a>
+        {editor(e)}
+      </div>
     )
   }
 
@@ -188,7 +204,6 @@ export default function Exercises() {
         <input className="field" type="search" placeholder="Szukaj ćwiczenia" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Szukaj ćwiczenia" />
         <button className="btn primary" onClick={() => edit()}>+ Nowe</button>
       </div>
-      {editing === 'new' && editor()}
 
       <div className="panel exlist">
         {active.map(row)}

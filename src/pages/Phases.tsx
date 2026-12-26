@@ -11,6 +11,7 @@ import {
 import { go, useToast } from '../ui'
 import { supabaseRemote } from '../remote'
 import { fromContractPhaseDoc } from '../contract'
+import PhaseWizard from './PhaseWizard'
 
 export function BodyTabs({ on }: { on: 'pomiary' | 'fazy' }) {
   return (
@@ -25,12 +26,13 @@ const span = (p: Phase) => `${p.start ? fmtDay(p.start) : 'bez daty'}${p.end ? `
 const wk = (w: number | null) => (w == null ? '' : `${fmtNum(w)} tyg.`)
 
 /** Fazy i cele (parytet z zakładką „Fazy i cele”): ramy fazy, wynik z pomiarów, panel „Teraz”. Bez ocen i podpowiedzi. */
-export default function Phases({ id }: { id?: string }) {
+export default function Phases({ id, step }: { id?: string; step?: number }) {
   const phases = useLiveQuery(() => data.phasesAll(), [])
   const measures = useLiveQuery(() => data.measurementsAsc(), [])
   const plans = useLiveQuery(() => data.latestPlans(), [])
   if (!phases || !measures || !plans) return null
-  if (id) return <PhaseForm key={id} id={id === 'nowa' ? null : id} phases={phases} />
+  if (id === 'nowa') return <PhaseWizard step={step} phases={phases} />
+  if (id) return <PhaseForm key={id} id={id} phases={phases} />
 
   const list = ordered(phases)
   const now = list.find((p) => p.status === 'ongoing')
@@ -46,8 +48,10 @@ export default function Phases({ id }: { id?: string }) {
       <BodyTabs on="fazy" />
 
       {!phases.length && (
-        <div className="panel empty">Jeszcze nie ma faz. Faza to okres z ramami: masa, redukcja, utrzymanie albo przerwa —
-          z kaloriami, makro i aktywnością. Wynik (waga, pas) policzy się z pomiarów.</div>
+        <div className="panel empty">
+          <p style={{ margin: 0 }}>Faza to okres z jednym celem: masa, redukcja, utrzymanie albo przerwa. Wynik (waga, pas) policzy się z pomiarów.</p>
+          <a className="btn primary" href="#/cialo/fazy/nowa">Zacznij fazę</a>
+        </div>
       )}
 
       {now && (
@@ -166,7 +170,7 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
   const deleted = useLiveQuery(async () => (id ? !!(await db.phases.get(id))?.deletedAt : false), [id])
   const ongoing = phases.find((p) => p.status === 'ongoing' && p.id !== id)
 
-  const [type, setType] = useState<PhaseType>(cur?.type ?? 'cut')
+  const [type, setType] = useState<PhaseType>(cur?.type ?? 'maintenance')
   const [status, setStatus] = useState<PhaseStatus>(cur?.status ?? (ongoing ? 'planned' : 'ongoing'))
   const [start, setStart] = useState(cur?.start ?? (cur ? '' : today()))
   const [end, setEnd] = useState(cur?.end ?? '')
@@ -179,6 +183,7 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
   const [intensity, setIntensity] = useState<Phase['cardioIntensity']>(cur?.cardioIntensity ?? null)
   const [other, setOther] = useState(cur?.otherActivity ?? '')
   const [planId, setPlanId] = useState<string>(cur?.planId ?? '')
+  const [activate, setActivate] = useState(false)
   const [note, setNote] = useState(cur?.note ?? '')
   const [err, setErr] = useState<string | null>(null)
   const [sure, setSure] = useState(false)
@@ -204,6 +209,7 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
         strengthPerWeek: parseNum(n.strength), cardioPerWeek: parseNum(n.cardio), cardioMin: parseNum(n.cardioMin),
         cardioIntensity: intensity, otherActivity: other, planId: planId || null, note,
       })
+      if (activate && saved.planId) await data.activatePlan(saved.planId)
       const closed = saved.status === 'ongoing' && ongoing ? ` · ${typeLabel(ongoing.type)} zakończona ${fmtDay(saved.start!)}` : ''
       toast({ text: (id ? 'Faza poprawiona' : 'Faza zapisana') + closed })
       go('/cialo/fazy')
@@ -242,7 +248,9 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
         <input className="field" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="np. −4 kg, pas poniżej 82 cm" />
       </label>
 
-      <div className="panel stack" style={{ gap: 8 }}>
+      <details className="morebox" open={Object.values(n).some((x) => x.trim()) || !!intensity || !!other.trim()}>
+      <summary>Żywienie i aktywność: opcjonalne</summary>
+      <div className="stack" style={{ gap: 8, marginTop: 10 }}>
         <h3 style={{ margin: 0 }}>Żywienie <span className="sub">· na dzień</span></h3>
         {field('kcal', 'Kalorie', 'kcal')}
         {field('protein', 'Białko', 'g')}
@@ -251,7 +259,7 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
         {field('pace', 'Plan tempa', 'kg/tydz.', 'spadek z minusem')}
       </div>
 
-      <div className="panel stack" style={{ gap: 8 }}>
+      <div className="stack" style={{ gap: 8, marginTop: 14 }}>
         <h3 style={{ margin: 0 }}>Aktywność</h3>
         {field('steps', 'Kroki', 'na dzień')}
         {field('strength', 'Siłownia', '× tydz.')}
@@ -268,13 +276,25 @@ function PhaseForm({ id, phases }: { id: string | null; phases: Phase[] }) {
           <input className="field" value={other} onChange={(e) => setOther(e.target.value)} placeholder="np. rower do pracy" />
         </label>
       </div>
+      </details>
 
-      <label className="lbl"><span>Plan treningowy<small> · opcjonalnie, nie włącza się sam</small></span>
-        <select className="field" value={planId} onChange={(e) => setPlanId(e.target.value)}>
-          <option value="">— bez planu —</option>
-          {plans.map((p) => <option key={p.lineageId ?? p.id} value={p.lineageId ?? p.id}>{p.name}</option>)}
-        </select>
-      </label>
+      {(() => {
+        const act = plans.find((p) => (p.status ?? 'active') === 'active')
+        const chosenActive = !!act && (act.lineageId ?? act.id) === planId
+        return (
+          <div className="lbl">
+            <span>Plan tej fazy<small> · {act ? `aktywny plan teraz: ${act.name}` : 'nie masz aktywnego planu'}</small></span>
+            <select className="field" value={planId} onChange={(e) => { setPlanId(e.target.value); setActivate(false) }}>
+              <option value="">— bez planu —</option>
+              {plans.map((p) => <option key={p.lineageId ?? p.id} value={p.lineageId ?? p.id}>{p.name}</option>)}
+            </select>
+            {planId && !chosenActive && (
+              <label className="toggle"><input type="checkbox" checked={activate} onChange={(e) => setActivate(e.target.checked)} />
+                <span>Po zapisie ustaw jako aktywny: {plans.find((p) => (p.lineageId ?? p.id) === planId)?.name}</span></label>
+            )}
+          </div>
+        )
+      })()}
       <label className="lbl"><span>Uwagi</span>
         <textarea className="field" value={note} onChange={(e) => setNote(e.target.value)} />
       </label>

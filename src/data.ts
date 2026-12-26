@@ -1,5 +1,6 @@
 import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
-import { AUTO_CLOSE_H, applyChecks, doneSets, hasSetData, incomplete, levelKey, now, slug, uid } from './logic'
+import { AUTO_CLOSE_H, applyChecks, doneSets, fmtDate, hasSetData, incomplete, levelKey, now, slug, uid } from './logic'
+import { applyDiffs, draftItems, foldName, sessionPlanDiff, type PlanDiff, type SetupDraft } from './setup'
 import { suspects } from './metrics'
 import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
 
@@ -15,15 +16,15 @@ const norm = (t: string) => t.trim().replace(/\s+/g, ' ')
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const knownAs = (e: Exercise, n: string) => same(e.name, n) || (e.aliases ?? []).some((a) => same(a, n))
 
-/** Ćwiczenie o tej nazwie (albo aliasie); nowe, jeśli nie ma. */
-export async function ensureExercise(name: string): Promise<Exercise> {
+/** Ćwiczenie o tej nazwie (albo aliasie); nowe, jeśli nie ma — z wybranym sposobem zapisu (B9; domyślnie kg × powt.). */
+export async function ensureExercise(name: string, mode: ExerciseMode = 'weight'): Promise<Exercise> {
   const clean = norm(name)
   const all = await db.exercises.toArray()
   const found = all.find((e) => same(e.name, clean)) ?? all.find((e) => knownAs(e, clean))
   if (found) return found
   const base = slug(clean) || 'cwiczenie'
   const id = all.some((e) => e.id === base) ? `${base}_${uid().slice(0, 6)}` : base
-  const ex: Exercise = { id, name: clean, createdAt: now(), updatedAt: now(), mode: 'weight', rev: 1 }
+  const ex: Exercise = { id, name: clean, createdAt: now(), updatedAt: now(), mode, rev: 1 }
   await db.exercises.add(ex)
   return ex
 }
@@ -78,6 +79,14 @@ export async function saveExercise(id: string | null, input: ExerciseInput): Pro
     await db.changes.add({ at: ts, entity: 'exercise', entityId: id, before: pick(cur), after: pick(next), device: device() })
     return next
   })
+}
+
+/** B13/W4: zmiana samego sposobu zapisu (z sali albo z ekranu „Plan gotowy”). Zapisane serie zostają, jak są. */
+export async function setExerciseMode(id: string, mode: ExerciseMode): Promise<Exercise> {
+  const cur = await db.exercises.get(id)
+  if (!cur) throw new Error('Nie ma takiego ćwiczenia')
+  if ((cur.mode ?? 'weight') === mode) return cur
+  return saveExercise(id, { name: cur.name, mode, counterweight: cur.counterweight, levels: cur.levels, defaultVariant: cur.defaultVariant ?? null, note: cur.note ?? null })
 }
 
 export async function setExerciseArchived(id: string, archived: boolean): Promise<void> {
@@ -241,6 +250,47 @@ export async function duplicatePlan(lineageId: string, name: string): Promise<Pl
     if (!src) throw new Error('Nie ma takiego planu')
     return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived', description: src.description ?? '' }, `kopia planu „${src.name}”`)
   })
+}
+
+/**
+ * Stepper „Start”, krok 6: pierwszy plan z kreatora. Ćwiczenia powstają dopiero tutaj (porzucony kreator nie zostawia
+ * nic w bibliotece); istniejące dostają wybrany sposób zapisu. Plan zapisuje się jak z edytora (pierwszy = aktywny).
+ */
+export async function finishSetup(draft: SetupDraft): Promise<Plan> {
+  const ids = new Map<string, string>()
+  for (const d of draft.days) for (const it of d.items) {
+    const key = foldName(it.name)
+    if (ids.has(key) || !it.name.trim()) continue
+    const ex = await ensureExercise(it.name, it.mode)
+    if ((ex.mode ?? 'weight') !== it.mode) await setExerciseMode(ex.id, it.mode)
+    ids.set(key, ex.id)
+  }
+  const days: PlanDay[] = draft.days.map((d) => ({ ...newDay(d.name.trim()), items: draftItems(d.items.filter((i) => i.name.trim()), (n) => ids.get(foldName(n))!) }))
+  return savePlan(draft.name, days, 'pierwszy plan z konfiguracji', null)
+}
+
+/** B14: różnice zakończonej sesji z bieżącą wersją planu (ćwiczenia dodane, zamiany). Pusta lista = nic do pytania. */
+export async function sessionDiffs(sessionId: string): Promise<{ plan: Plan; dayName: string; diffs: PlanDiff[] } | null> {
+  const s = await db.sessions.get(sessionId)
+  if (!s?.planId || !s.dayId) return null
+  const src = await db.plans.get(s.planId)
+  const plan = src ? await planById(lineageOf(src)) : undefined
+  const day = plan?.days.find((d) => d.id === s.dayId)
+  if (!plan || !day) return null
+  const names = await exerciseMap()
+  const diffs = sessionPlanDiff(await sessionEntries(sessionId), day.items, (id) => names.get(id)?.name ?? id)
+  return diffs.length ? { plan, dayName: day.name, diffs } : null
+}
+
+/** B14: wybrane różnice → nowa wersja planu z powodem „po sesji z {data}”. Nic nie wybrano = plan bez zmian. */
+export async function applySessionToPlan(sessionId: string, picks: PlanDiff[]): Promise<Plan | null> {
+  if (!picks.length) return null
+  const s = await db.sessions.get(sessionId)
+  const found = await sessionDiffs(sessionId)
+  if (!s || !found) return null
+  const days = found.plan.days.map((d) => (d.id === s.dayId ? { ...d, items: applyDiffs(d.items, picks) } : d))
+  const when = s.startedAt ? fmtDate(s.startedAt, true) : 'bez daty'
+  return savePlan(found.plan.name, days, `po sesji z ${when}`, lineageOf(found.plan))
 }
 
 export function copyDay(d: PlanDay): PlanDay {
@@ -744,6 +794,8 @@ export async function exportAll(): Promise<Dump> {
 /** Import scala po id (nowsze updatedAt wygrywa). Służy do przywracania kopii i do importu historii. */
 export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number; measurements: number; phases: number }> {
   const dump = raw as Dump
+  const schema = (raw as { schema?: string } | null)?.schema
+  if (schema === 'trener.program/1' || schema === 'trener.program/2') throw new Error('To plik planu, a nie kopia danych. Wczytasz go w Plan → Wczytaj plan z pliku.')
   if (!dump || dump.format !== FORMAT || !dump.data) throw new Error('To nie jest plik eksportu notatnika.')
   const d = dump.data
   const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0, measurements: 0, phases: 0 }

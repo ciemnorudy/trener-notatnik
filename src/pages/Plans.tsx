@@ -66,7 +66,8 @@ export default function Plans() {
         <div className="panel empty">
           <h2>Nie masz jeszcze planu</h2>
           <p>Plan to treningi (A, B, C…) robione po kolei. W każdym treningu są ćwiczenia z Twojej biblioteki.</p>
-          <a className="btn primary" href="#/plan/nowy">Utwórz plan</a>
+          <a className="btn primary" href="#/konfiguracja/2">Ułóż plan krok po kroku</a>
+          <p className="sub"><a href="#/plan/nowy">albo otwórz pusty edytor planu</a></p>
           <p className="sub">Dostałeś plan od kogoś? {loader}</p>
         </div>
       ) : (

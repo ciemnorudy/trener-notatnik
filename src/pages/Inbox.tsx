@@ -18,7 +18,7 @@ export default function Inbox() {
   return (
     <div className="stack" style={{ maxWidth: 680 }}>
       <h1>Wymaga uwagi {items.length + body.length > 0 && <span className="badge">{items.length + body.length}</span>}</h1>
-      {!items.length && !body.length && <div className="panel empty">Nic nie czeka. Tu trafiają wpisy, które zostawiłeś mimo sygnału „może literówka”.</div>}
+      {!items.length && !body.length && <div className="panel empty">Tu trafią wpisy do sprawdzenia, np. podejrzane liczby, które zapiszesz mimo sygnału „może literówka”. Na razie nic.</div>}
       {body.map(({ m, metric, value, reason }) => {
         const mt = metricOf({ metric, value, unit: '' })
         return (

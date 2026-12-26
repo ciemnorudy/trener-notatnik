@@ -69,6 +69,32 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
 - Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
 - Bez zmian kontraktów i bazy.
 
+## Pierwsza konfiguracja (26.12.2026)
+Wdrożenie znalezisk z `../docs/ux-konfiguracja/index.html` (B1–B24 bez odłożonych B4, B15–B17). Logika bez ekranu: `src/setup.ts`
+(testy `src/setup.test.ts`); ekrany: `Setup.tsx`, `PlanReady.tsx`, `AfterSession.tsx`, `BodyStart.tsx`, `PhaseWizard.tsx`, `SetupParts.tsx`.
+- **Stepper „Start”** (`#/konfiguracja/2…5`): skąd plan → treningi (A/B, A/B/C, własne) → ćwiczenia w każdym treningu ze sposobem
+  zapisu → serie, powtórzenia i ciężar startowy z podglądem kratek → zapis i ekran **„Plan gotowy”** (`#/plan/<id>/gotowe`).
+  Pierwsze otwarcie bez planu i sesji zaczyna się od kroku 2; „Pomiń” wraca do zwykłego Startu. Szkic w ustawieniach urządzenia
+  (`setup.draft`), Start pokazuje „Dokończ konfigurację”. Ćwiczenia powstają dopiero przy zapisie planu. Krok 1 (konto) to ekran logowania.
+- **Konto:** w przeglądarce telefonu najpierw „Najpierw zainstaluj” (z kodem do skopiowania, bo aplikacja z ikony ma osobną pamięć);
+  link `#/konto?kod=…` otwiera „Nowe konto” z wpisanym kodem; błędy haseł i kodu przy polach, sprawdzane po wyjściu z pola.
+- **Kratka „? kg” (B12):** w trybie kg × powt. kratka bez ciężaru nie zapisuje serii, tylko otwiera wpis z kursorem w kg; kolejne kratki
+  tej sesji biorą ciężar z serii wpisanej dziś (`logic.withTodayKg`, `needsKg`). W edytorze planu kolumna kg (ciężar startowy).
+- **Sposób zapisu:** wybierany przy dodaniu ćwiczenia spoza biblioteki (plan, kreator, sala; domyślnie kg × powt.), zmieniany jednym
+  stuknięciem na „Plan gotowy” i z ekranu ćwiczenia w sesji (`data.setExerciseMode`, wpis w historii zmian, zapisane serie bez zmian).
+- **Nazwy (B7, D3):** podobna nazwa (wielkość liter, polskie znaki, jedna litera) zatrzymuje dodanie: „Masz już … Użyć go?”;
+  lista ~25 nazw na start (`setup.STARTER`: same nazwy i sposób zapisu, bez planów i ciężarów).
+- **Po sesji (B14, D5):** gdy sesja różni się od planu (ćwiczenie dodane, zamiana), ekran „Przenieść do planu?” z osobną decyzją
+  przy każdej różnicy; nic nie jest zaznaczone z góry; zgoda = nowa wersja planu z powodem „po sesji z {data}”.
+- **Ciało:** stepper „Ciało na start” (`#/cialo/start`: wzrost → waga i pas → więcej miar); wzrost jako linia profilu na stronie Ciało
+  (zapis to pomiar z miarą `wzrost`, bez nowego pola); w formularzu pomiaru waga i pas na wierzchu, reszta w „Więcej miar” (pamięta wybór).
+- **Fazy:** „Nowa faza” jako stepper (`#/cialo/fazy/nowa/1…5`) bez domyślnego rodzaju, status z daty startu, żywienie i aktywność do pominięcia,
+  na końcu „Aktywny plan: …” i pole „Po zapisie ustaw jako aktywny” (domyślnie odznaczone). Edycja fazy: żywienie i aktywność zwinięte.
+- Drobne: ustawienia ćwiczenia jako osobny ekran (`#/plan/cwiczenia/<id>`) z przykładami z sali; „Więcej” i „Zaawansowane” (RIR, skok,
+  szczeble) w wierszu planu; podpowiedzi „np.”; błąd nazwy planu przy polu; „Wyłącz plan” z opisem; Ustawienia rozpoznają plik planu;
+  puste zakładki mówią, co w nich będzie.
+- Bez zmian kontraktów i bazy.
+
 ## Agent MCP, krok 1 (26.12.2026)
 Projekt i decyzje A1–A6: `../docs/agent-mcp.md`. Kod: `mcp/` (Node, ten sam kontrakt i te same funkcje liczące co aplikacja).
 - **Odczyt:** `stan`, `sesje`, `sesja`, `historia_cwiczenia`, `pomiary`, `fazy` (z id: historia zmian kcal/makro z datami), `plan`.
@@ -192,6 +218,7 @@ Bez tych zmiennych aplikacja buduje się normalnie i działa jak w iteracji 1 (s
 - `src/sync.ts` reguły synchronizacji (interfejs `Remote`, testy na serwerze w pamięci: `src/sync.test.ts`)
   · `src/remote.ts` Supabase · `src/syncEngine.ts` kiedy synchronizować + stan dla UI · `supabase/schema.sql`
 - `src/pages/Plans.tsx` lista planów · `PlanEdit.tsx` edytor planu i treningów · `Exercises.tsx` biblioteka ćwiczeń · `ExerciseHistory.tsx` historia jednego ćwiczenia · `src/chart.tsx` wykresy · `Body.tsx` + `src/metrics.ts` pomiary ciała
+- `src/setup.ts` pierwsza konfiguracja (podobne nazwy, lista nazw, różnice sesja/plan) · `src/pages/Setup.tsx` stepper planu · `PlanReady.tsx` · `AfterSession.tsx` · `BodyStart.tsx` · `PhaseWizard.tsx`
 - `src/pages/` ekrany · `tools/eksport_historii.py` import ze starego silnika
 - [docs/vision-board.html](docs/vision-board.html) — wizja ekranów i mapowanie na MVP
 

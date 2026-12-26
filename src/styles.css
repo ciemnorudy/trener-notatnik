@@ -176,7 +176,7 @@ table.sheet .n { display: block; font-size: 12px; color: var(--muted); white-spa
 .dayhead { display: grid; grid-template-columns: 1fr 38px 38px; gap: 6px; align-items: center; margin-bottom: 6px; }
 .field.dayname { font-weight: 700; font-size: 1.1rem; }
 .iconbtn:disabled { opacity: .35; cursor: default; }
-.itemrow { display: grid; grid-template-columns: minmax(0, 1fr) 52px 72px 38px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.itemrow { display: grid; grid-template-columns: minmax(0, 1fr) 46px 70px 62px auto; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .itemrow.head { border-bottom: none; padding-bottom: 0; font-size: 12px; }
 .itemrow input { min-height: 40px; padding: 6px 8px; }
 .itemrow .exname { text-align: left; background: none; border: none; padding: 4px 0; font-weight: 700; cursor: pointer; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
@@ -285,3 +285,29 @@ table.maxplan td.n { width: 24px; color: var(--muted); }
 table.maxplan td.kg { font-weight: 700; white-space: nowrap; }
 table.maxplan tr.attempt td.kg { color: var(--accent); }
 table.maxplan tr.optional td { color: var(--muted); }
+
+/* ---------- pierwsza konfiguracja (docs/ux-konfiguracja) ---------- */
+.stephead { display: grid; gap: 6px; }
+.stepbar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.stepbar i { height: 5px; border-radius: 3px; background: var(--line); }
+.stepbar i.on { background: var(--accent); }
+.setup .big { text-decoration: none; }
+.setgrid { display: grid; grid-template-columns: minmax(0, 1fr) 56px 82px 92px; gap: 6px; align-items: center; }
+.setgrid input { min-height: 42px; padding: 6px 8px; }
+.setgrid .exn small { display: block; font-weight: 400; }
+.field::placeholder { color: var(--muted); opacity: .55; }
+.fielderr { color: var(--danger); font-size: 14px; }
+.later { display: grid; gap: 8px; }
+.later a { display: block; text-decoration: none; color: var(--ink); }
+.later .d { font-size: 14px; color: var(--muted); }
+.readylist .row { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.readylist .row:last-child { border-bottom: none; }
+.itemrow .morebtn { padding: 6px 8px; min-height: 40px; }
+.later .label, .label { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+[aria-invalid='true'] { border-color: var(--danger) !important; }
+@media (max-width: 560px) {
+  .itemrow { grid-template-columns: 1fr 1fr 1fr auto; }
+  .itemrow .exname { grid-column: 1 / -1; padding-bottom: 0; }
+  .itemrow.head span:first-child { display: none; }
+}
+.readylist .chip, .setup .card .chip { white-space: nowrap; }

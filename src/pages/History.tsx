@@ -11,6 +11,7 @@ export default function History() {
   const [view, setView] = useSetting<'lista' | 'arkusz' | 'wykresy'>('historyView', 'lista')
   const sessions = useLiveQuery(() => data.sessionsDesc(), [], [])
   const entries = useLiveQuery(async () => (await db.entries.toArray()).filter((e) => !e.deletedAt), [], [])
+  const hasPlan = useLiveQuery(async () => !!(await data.currentPlan()), [], true)
   const exercises = useLiveQuery(() => data.exerciseMap(), [])
   const plan = useLiveQuery(() => data.currentPlan(), [])
 
@@ -27,7 +28,12 @@ export default function History() {
           <button className={view === 'wykresy' ? 'on' : ''} onClick={() => setView('wykresy')}>Wykresy</button>
         </div>
       </div>
-      {!sessions.length && <div className="panel empty">Jeszcze nie ma sesji. Pierwsza zacznie się na ekranie <a href="#/">Trening</a>.</div>}
+      {!sessions.length && (
+        <div className="panel empty">
+          {hasPlan ? <>Tu zobaczysz zapisane treningi. Pierwszy zaczniesz na ekranie <a href="#/">Trening</a>.</>
+            : <>Tu zobaczysz zapisane treningi. Najpierw ułóż plan.<br /><a className="btn primary" href="#/konfiguracja/2">Ułóż plan</a></>}
+        </div>
+      )}
       {view === 'wykresy' ? <Charts planOrder={plan?.days.flatMap((d) => d.items.map((it) => it.exerciseId)) ?? []} />
         : view === 'lista'
         ? <List sessions={sessions} bySession={bySession} />

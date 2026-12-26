@@ -3,7 +3,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Entry, type Session } from '../db'
 import { dayShort, fmtDate, fmtSet, fmtTime, hasSetData, sessionTitle } from '../logic'
-import { BottomSheet, go } from '../ui'
+import { BottomSheet, go, useSetting } from '../ui'
+import { SETUP_STEPS, type SetupDraft } from '../setup'
+import Setup, { DISMISS_KEY, DRAFT_KEY } from './Setup'
 
 function greeting() {
   const h = new Date().getHours()
@@ -49,8 +51,13 @@ export default function Start() {
   const loaded = useLiveQuery(() => db.plans.count(), [])
   const [peek, setPeek] = useState<Session | null>(null)
   const peekEntries = useLiveQuery(async () => (peek ? data.sessionEntries(peek.id) : []), [peek?.id])
+  const sessions = useLiveQuery(() => db.sessions.count(), [])
+  const [draft, setDraft] = useSetting<SetupDraft | null>(DRAFT_KEY, null)
+  const [dismissed] = useSetting(DISMISS_KEY, false)
 
-  if (loaded === undefined) return null
+  if (loaded === undefined || sessions === undefined) return null
+  // §10.1: pierwsze otwarcie (bez planu, sesji i szkicu) zaczyna się od kreatora — „Pomiń” wraca do zwykłego Startu
+  if (!plan && !loaded && !sessions && !draft && !dismissed) return <Setup step={2} inline />
 
   const start = async (dayId: string) => {
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {})
@@ -73,11 +80,22 @@ export default function Start() {
         </button>
       )}
 
-      {!plan && (
+      {draft && (
+        <div className="panel stack">
+          <button className="big primary" onClick={() => go(`/konfiguracja/${draft.step}${draft.step >= 4 ? `/${draft.dayIdx}` : ''}`)}>
+            <div className="k">Dokończ konfigurację</div>
+            <div className="d">krok {draft.step} z {SETUP_STEPS} · {draft.name}</div>
+          </button>
+          <button className="btn ghost small" style={{ alignSelf: 'flex-start' }} onClick={() => setDraft(null)}>Porzuć szkic</button>
+        </div>
+      )}
+
+      {!plan && !draft && (
         <div className="panel empty">
           <h2>Zacznij od planu</h2>
           <p>Treningi (A, B, C…) i ćwiczenia w nich. Na sali nie wpisujesz już nazw.</p>
-          <a className="btn primary" href="#/plan/nowy">Utwórz plan</a>
+          <a className="btn primary" href="#/konfiguracja/2">Ułóż plan krok po kroku</a>
+          <p className="sub" style={{ marginTop: 10 }}><a href="#/plan/nowy">albo otwórz pusty edytor planu</a></p>
           <p className="sub" style={{ marginTop: 18 }}>
             Masz kopię albo import historii? <a href="#/ustawienia">Wczytaj plik w Ustawieniach</a>.
           </p>

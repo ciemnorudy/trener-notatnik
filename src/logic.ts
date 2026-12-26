@@ -453,6 +453,22 @@ export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, pr
   return { reps, kg: loadKg(item?.load) ?? p?.kg ?? null }
 }
 
+/**
+ * B12: kratka w trybie kg × powt. bez ciężaru bierze kilogramy z wcześniejszej serii tej sesji
+ * (najbliższej przed nią, inaczej dowolnej wpisanej). Nic nie zapisuje — to tylko znak wodny.
+ */
+export function withTodayKg(wm: SetRow | null, mode: QuickMode | undefined, today: SetRow[], idx: number): SetRow | null {
+  if (!wm || (mode ?? 'weight') !== 'weight' || wm.kg != null) return wm
+  const done = today.map((s, i) => ({ s, i })).filter(({ s }) => doneSets([s]).length > 0 && s.kg != null)
+  const near = [...done].reverse().find(({ i }) => i < idx) ?? done[0]
+  return near ? { ...wm, kg: near.s.kg } : wm
+}
+
+/** B12: znak wodny w trybie kg × powt. bez kilogramów — stuknięcie otwiera wpis zamiast zapisywać. */
+export function needsKg(mode: QuickMode | undefined, wm: SetRow | null): boolean {
+  return (mode ?? 'weight') === 'weight' && !!wm && wm.kg == null
+}
+
 /** Ostatnio, seria po serii (buglog #3): „6 × 40 kg”, „8 · czerwona guma”, „12 powt.”. */
 export function fmtSetLong(s: SetRow): string {
   if (s.kg !== null) return `${s.reps} × ${fmtNum(s.kg)} kg`
