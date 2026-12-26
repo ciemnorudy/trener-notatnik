@@ -5,3 +5,4 @@ tools/*.json
 *.local
 docs/
 tsconfig.tsbuildinfo
+mcp/dist

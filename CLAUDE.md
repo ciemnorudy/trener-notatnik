@@ -15,6 +15,8 @@ Kod:
 - **na zewnątrz tylko kontrakt:** eksport/synchronizacja przez `src/contract.ts`, zgodnie z `../docs/contracts/*.schema.json`
   (zaakceptowane przez właściciela); zmiana kontraktu = nowa wersja schematu, nie cicha zmiana mapowania;
 - każda zmiana sesji lub jej ćwiczeń podnosi `session.rev` (kontrakt K4) — przez `touchSession` w `data.ts`;
+- agent MCP (`mcp/`, `../docs/agent-mcp.md`): czyta dokumenty kontraktu, zapisuje tylko pomiary i fazy i tylko przez
+  `zaproponuj_*` → `zatwierdz`; liczby z funkcji `src/` (nie w modelu); budowanie `npm run mcp:build`;
 - przed zmianą i po niej: `npm test`, `npx tsc -p tsconfig.json`, `npm run build`;
 - `tools/historia.json` to prywatne dane właściciela — nigdy do gita ani do publicznego hostingu.
 

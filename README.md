@@ -69,6 +69,16 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
 - Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
 - Bez zmian kontraktów i bazy.
 
+## Agent MCP, krok 1 (26.12.2026)
+Projekt i decyzje A1–A6: `../docs/agent-mcp.md`. Kod: `mcp/` (Node, ten sam kontrakt i te same funkcje liczące co aplikacja).
+- **Odczyt:** `stan`, `sesje`, `sesja`, `historia_cwiczenia`, `pomiary`, `fazy` (z id: historia zmian kcal/makro z datami), `plan`.
+- **Zapis tylko pomiarów i faz**, w dwóch krokach: `zaproponuj_pomiar` / `zaproponuj_zmiane_fazy` dają podgląd i kod,
+  `zatwierdz(kod)` zapisuje nową rewizję (kod ważny 15 min). Treningów agent nie zmienia. Powód zmiany fazy trafia do jej notatki z datą.
+- Uruchomienie (raz): w `app/` `npm run mcp:login` — e-mail i hasło konta wpisujesz w terminalu; zapisuje się tylko sesja
+  (`~/.trener/mcp-auth.json`, poza gitem). Wylogowanie: `npm run mcp:logout`.
+- Claude Code w folderze `trener-robot` widzi serwer z `.mcp.json` (`node app/mcp/dist/server.mjs`); po zmianie kodu `npm run mcp:build`.
+- Krok 2 (zdalny connector w claude.ai z OAuth) — jeszcze nie.
+
 ## Rozpiska dojścia do 1RM (T19, 26.12.2026)
 - Ekran ćwiczenia → Więcej → „Rozpisz dojście do 1RM” (tylko ćwiczenia z ciężarem, bez odciążenia).
 - Baza: najlepszy szac. 1RM (Epley) z 3 ostatnich sesji; serie do 10 powtórzeń mają pierwszeństwo.
