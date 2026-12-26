@@ -276,3 +276,4 @@ table.sheet.grid-prev td.m { color: var(--muted); }
 .bs .menu button:last-child { border-bottom: none; }
 .bs .vals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (min-width: 900px) { .bs-wrap { align-items: center; } .bs { border-radius: 20px; } }
+main.gate { padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }

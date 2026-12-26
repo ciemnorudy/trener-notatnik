@@ -369,6 +369,12 @@ export async function lastSync(): Promise<string | null> {
   return getSetting<string | null>(K.last, null)
 }
 
+/** T7: co leży na urządzeniu przed zalogowaniem. foreign = dane przypisane do konta, na które logowano się tu wcześniej. */
+export async function localDataBeforeLogin(): Promise<{ sessions: number; foreign: boolean }> {
+  const sessions = (await db.sessions.toArray()).filter((s) => !s.deletedAt).length
+  return { sessions, foreign: !!(await getSetting<string | null>(K.owner, null)) }
+}
+
 /** Wylogowanie nie kasuje danych; właściciel zostaje, żeby nie wysłać ich na inne konto. */
 export async function forgetOwnerIfEmpty(): Promise<void> {
   if ((await db.sessions.count()) === 0) {

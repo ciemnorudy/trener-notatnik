@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { localDataBeforeLogin } from '../sync'
 import { configured, signIn, signUp } from '../remote'
 import { useSyncState } from '../syncEngine'
 import { go } from '../ui'
 
-/** Ekran konta: logowanie albo założenie konta z kodem zaproszenia. Konto jest opcjonalne. */
+/** Ekran konta: logowanie albo założenie konta z kodem zaproszenia. Z serwerem konto jest wymagane (T7). */
 export default function Login() {
   const s = useSyncState()
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -14,6 +16,7 @@ export default function Login() {
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const local = useLiveQuery(() => localDataBeforeLogin(), [], null)
 
   if (!configured) {
     return (
@@ -64,8 +67,16 @@ export default function Login() {
     <form className="auth" onSubmit={submit} noValidate={false}>
       <h1>{signup ? 'Nowe konto' : 'Zaloguj się'}</h1>
       <p className="sub">
-        Z kontem masz te same dane na telefonie i komputerze. Bez konta aplikacja działa normalnie, tylko na tym urządzeniu.
+        Konto trzyma Twoje treningi na serwerze, więc te same dane masz na telefonie i komputerze.
+        Pierwsze logowanie wymaga internetu. Potem aplikacja działa także bez sieci.
       </p>
+      {local && local.sessions > 0 && (
+        <div className="callout" role="note">
+          {local.foreign
+            ? `Sesje na tym urządzeniu (${local.sessions}) należą do konta, na które logowano się tu wcześniej. Zaloguj się tamtym kontem — inne konto ich nie wyśle.`
+            : `Sesje zapisane na tym urządzeniu (${local.sessions}) po zalogowaniu dołączą do Twojego konta i wyślą się na serwer.`}
+        </div>
+      )}
 
       <div className="seg" role="tablist">
         <button type="button" role="tab" aria-selected={!signup} className={!signup ? 'on' : ''} onClick={() => switchTo('login')}>Mam konto</button>
@@ -100,7 +111,6 @@ export default function Login() {
         {busy ? (signup ? 'Zakładam…' : 'Loguję…') : signup ? 'Załóż konto' : 'Zaloguj'}
       </button>
       {!signup && <small className="sub">Nie pamiętasz hasła? Napisz do właściciela aplikacji — ustawi nowe.</small>}
-      <a className="btn ghost block" href="#/">Dalej bez konta</a>
     </form>
   )
 }

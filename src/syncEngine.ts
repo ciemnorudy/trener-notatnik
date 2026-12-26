@@ -14,7 +14,26 @@ export interface SyncState {
   lastResult: SyncResult | null
 }
 
-let st: SyncState = { state: configured ? 'loggedOut' : 'off', email: null, error: null, last: null, lastResult: null }
+/**
+ * T7: konto zapisane na urządzeniu (klucz 'trener-auth' w remote.ts). Czytane bez sieci: na sali bez zasięgu
+ * wygasły token nie może wylogować — supabase odda wtedy pustą sesję, choć konto dalej jest na urządzeniu.
+ */
+export function storedEmail(raw: string | null = typeof localStorage === 'undefined' ? null : localStorage.getItem('trener-auth')): string | null {
+  try {
+    const s = raw ? JSON.parse(raw) : null
+    return s?.refresh_token && s?.user?.email ? String(s.user.email) : null
+  } catch {
+    return null
+  }
+}
+
+/** T7: bez konta aplikacja pokazuje tylko logowanie (wersja bez serwera działa jak dotąd). */
+export function mustLogIn(s: Pick<SyncState, 'state' | 'email'>): boolean {
+  return s.state !== 'off' && !s.email
+}
+
+const saved = configured ? storedEmail() : null
+let st: SyncState = { state: configured ? (saved ? 'idle' : 'loggedOut') : 'off', email: saved, error: null, last: null, lastResult: null }
 const subs = new Set<() => void>()
 function set(p: Partial<SyncState>) {
   st = { ...st, ...p }
@@ -59,9 +78,15 @@ export function useSyncEngine() {
     const sb = supabase()
     if (!sb) return
     lastSync().then((last) => set({ last }))
-    sb.auth.getSession().then(({ data }) => set({ email: data.session?.user.email ?? null, state: data.session ? 'idle' : 'loggedOut' }))
-    const { data } = sb.auth.onAuthStateChange((_e, session) => {
-      set({ email: session?.user.email ?? null, state: session ? (navigator.onLine ? 'idle' : 'offline') : 'loggedOut', error: null })
+    sb.auth.getSession().then(({ data, error }) => {
+      if (data.session) set({ email: data.session.user.email ?? null, state: navigator.onLine ? 'idle' : 'offline' })
+      else if (error && storedEmail()) set({ state: 'offline' })   // nie udało się odświeżyć bez sieci: konto zostaje
+      else set({ email: null, state: 'loggedOut' })
+    })
+    const { data } = sb.auth.onAuthStateChange((event, session) => {
+      if (session) return set({ email: session.user.email ?? null, state: navigator.onLine ? 'idle' : 'offline', error: null })
+      // pusta sesja bez wylogowania (np. INITIAL_SESSION offline z wygasłym tokenem) nie zamyka aplikacji
+      if (event === 'SIGNED_OUT' || !storedEmail()) set({ email: null, state: 'loggedOut', error: null })
     })
     return () => data.subscription.unsubscribe()
   }, [])

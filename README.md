@@ -69,6 +69,14 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
 - Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
 - Bez zmian kontraktów i bazy.
 
+## Logowanie przed użyciem (T7, 26.12.2026)
+- Z serwerem (`VITE_SUPABASE_*` ustawione) aplikacja bez konta pokazuje tylko ekran logowania. Nie ma już „Dalej bez konta”.
+- Konto zapisane na urządzeniu (`trener-auth`) wystarcza bez sieci, także gdy token wygasł — na sali bez zasięgu nie wylogowuje.
+  Wylogowuje tylko „Wyloguj” albo serwer, który unieważnił sesję.
+- Sesje zapisane wcześniej bez konta dołączają do konta przy pierwszym logowaniu (jak dotąd); ekran logowania mówi o tym z liczbą sesji.
+  Dane przypisane wcześniej do innego konta: ekran prosi o zalogowanie tamtym kontem.
+- Wersja bez serwera działa bez konta. Pierwsze logowanie na nowym urządzeniu wymaga internetu.
+
 ## Pominięta seria w kontrakcie (26.12.2026)
 - Seria pominięta z menu kratki („Pomiń serię”, T17) idzie na inne urządzenia i do eksportu, na swoim miejscu.
 - Kontrakt `trener.session/3` (`../docs/kontrakt-sesji-3.md`, S7–S8): pole serii `skipped: true`, wtedy `reps` i `kg` null.

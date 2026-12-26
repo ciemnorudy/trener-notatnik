@@ -47,7 +47,7 @@ export default function Account() {
       <div className="panel stack">
         <h2 style={{ margin: 0 }}>Konto i synchronizacja</h2>
         <p className="sub" style={{ margin: 0 }}>
-          Zaloguj się albo załóż konto, żeby mieć te same dane na telefonie i komputerze. Bez konta aplikacja działa normalnie, tylko na tym urządzeniu.
+          Zaloguj się albo załóż konto, żeby mieć te same dane na telefonie i komputerze.
         </p>
         <a className="btn primary" href="#/konto">Zaloguj się lub załóż konto</a>
       </div>

@@ -15,7 +15,7 @@ import Exercises from './pages/Exercises'
 import Inbox from './pages/Inbox'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
-import { useSyncEngine, useSyncState } from './syncEngine'
+import { mustLogIn, useSyncEngine, useSyncState } from './syncEngine'
 import { syncLabel } from './pages/Account'
 
 const NAV = [
@@ -41,6 +41,9 @@ export default function App() {
     document.addEventListener('visibilitychange', check)
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', check) }
   }, [])
+  // T7: z serwerem — wszystko dopiero po zalogowaniu; konto zapisane na urządzeniu wystarcza bez sieci
+  if (mustLogIn(sync)) return <main className="gate"><Login /></main>
+
   const top = route[0] ?? ''
   const section = top === 's' ? '' : top
 
