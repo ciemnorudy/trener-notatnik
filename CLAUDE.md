@@ -3,7 +3,9 @@
 Ten folder to nowy produkt. Stary silnik (`../trener/`), skille i `../docs/` to tylko materiał źródłowy — nie dopasowuj aplikacji do nich.
 
 Zasady produktu (discovery, `../docs/discovery.md`): **notatnik, nie trener**. Nigdy: podpowiedzi ciężarów, minutnik włączony domyślnie,
-odklikiwanie serii, oceny, nieproszone powiadomienia. Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
+odklikiwanie serii, oceny, nieproszone powiadomienia.
+Jedyny wyjątek: rozpiska dojścia do 1RM (T19, `src/onerm.ts`) — tylko po świadomym otwarciu, nic nie zapisuje i nie wypełnia kratek.
+Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
 
 Kod:
 - zapis do bazy wyłącznie przez `src/data.ts` (wyjątek: `src/sync.ts` wstawia to, co przyszło z serwera); poprawka zakończonej sesji / decyzja w skrzynce / zmiana planu → wpis w `changes`;

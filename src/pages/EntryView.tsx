@@ -7,7 +7,8 @@ import {
   EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSet, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
   pickMeasure, planShort, progressPoints, sessionLabel, watermark,
 } from '../logic'
-import { useToast, useWakeLock } from '../ui'
+import { BottomSheet, useToast, useWakeLock } from '../ui'
+import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
 
 interface Row { reps: string; kg: string; assist: string; skipped?: boolean }
 
@@ -56,6 +57,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const [text, setText] = useState('')
   const [swapTo, setSwapTo] = useState<string | null>(null)
   const [quick, setQuick] = useState('')
+  const [maxOpen, setMaxOpen] = useState(false)
   const names = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const inited = useRef<string | null>(null)
   const toast = useToast()
@@ -125,6 +127,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const lastLine = prev ? `${prevSession ? sessionLabel(prevSession) : 'ostatnio'}: ${prev.mode === 'text' ? prev.text ?? '' : doneSets(prev.sets).map(fmtSet).join(', ')}` : 'pierwszy raz'
   const planLine = slot?.alt ? `w miejsce: ${allNames?.get(planned!.exerciseId)?.name ?? '—'}` : planShort(planned)
   const allVariants = [...new Set([...(variants ?? []), ...(entry.variant ? [entry.variant] : [])])]
+  const base = mode === 'weight' && !exercise?.counterweight ? maxBase(rowsH) : null
   const moreOpen = textMode || !!entry.note.trim() || entry.events.some((e) => e !== 'Skip')
 
   return (
@@ -234,6 +237,8 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
           )}
           {!textMode && <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setMode('text')}>Zapisz tekstem zamiast serii</button>}
 
+          {base && <button className="line" onClick={() => setMaxOpen(true)}><span>Rozpisz dojście do 1RM</span><span className="sub">›</span></button>}
+
           <h3 style={{ margin: '6px 0 0' }}>Zamiana ćwiczenia</h3>
           {swapTo === null ? (
             <div className="chips">
@@ -264,6 +269,45 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
             onChange={(e) => setNote(e.target.value)} onBlur={() => note !== entry.note && data.updateEntry(entry.id, { note })} />
         </div>
       </details>
+      {maxOpen && base && <MaxSheet base={base} onClose={() => setMaxOpen(false)} />}
     </div>
+  )
+}
+
+/** T19: rozpiska na żądanie; nic nie zapisuje — w serie wpisujesz to, co zrobisz. */
+function MaxSheet({ base, onClose }: { base: MaxBase; onClose: () => void }) {
+  const plan = maxPlan(base.value)
+  const weeks = base.ageDays !== null ? Math.floor(base.ageDays / 7) : null
+  const warn = [
+    base.ageDays === null ? 'Data tej serii jest nieznana — sprawdź, czy to aktualna forma.' : '',
+    weeks !== null && weeks >= 6 ? `Ta seria jest sprzed ${weeks} tygodni. Po przerwie zacznij próby niżej.` : '',
+    base.reps > MAX_GOOD_REPS ? `Szacunek z serii powyżej ${MAX_GOOD_REPS} powtórzeń bywa zawyżony.` : '',
+  ].filter(Boolean)
+  const head = (t: string) => <tr className="grp"><td colSpan={4}>{t}</td></tr>
+  return (
+    <BottomSheet title="Dojście do 1RM" aside="krok 2,5 kg" onClose={onClose}>
+      <p className="sub" style={{ margin: 0 }}>
+        Szac. 1RM <b>{fmtNum(Math.round(base.value))} kg</b> z serii {base.reps}×{fmtNum(base.kg)} ({sessionLabel(base.session)}), wzór Epleya.
+      </p>
+      {warn.map((w) => <div key={w} className="warnbox">{w}</div>)}
+      <table className="maxplan">
+        <tbody>
+          {head('Rozgrzewka · przed nią pusty gryf albo lekka seria')}
+          {plan.map((st) => (
+            <Fragment key={st.n}>
+              {st.n === 6 && head('Próby')}
+              <tr className={st.kind}>
+                <td className="n">{st.n}</td>
+                <td className="kg">{fmtNum(st.kg)} kg</td>
+                <td>× {st.reps}</td>
+                <td className="sub">{st.kind === 'optional' ? `tylko gdy ${st.n - 1}. poszła gładko` : `${fmtNum(st.pct)}% · przerwa ${st.rest}`}</td>
+              </tr>
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      <p className="sub" style={{ margin: 0 }}>Rozpiska niczego nie zapisuje. W serie wpisujesz to, co zrobisz.</p>
+      <button className="btn block" onClick={onClose}>Zamknij</button>
+    </BottomSheet>
   )
 }

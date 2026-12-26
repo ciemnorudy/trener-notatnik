@@ -69,6 +69,12 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
 - Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
 - Bez zmian kontraktów i bazy.
 
+## Rozpiska dojścia do 1RM (T19, 26.12.2026)
+- Ekran ćwiczenia → Więcej → „Rozpisz dojście do 1RM” (tylko ćwiczenia z ciężarem, bez odciążenia).
+- Baza: najlepszy szac. 1RM (Epley) z 3 ostatnich sesji; serie do 10 powtórzeń mają pierwszeństwo.
+- Rozgrzewka 50–90%, próby 95% i 100%, trzecia (102,5%) tylko gdy druga poszła gładko; krok 2,5 kg. Ostrzega przy starej, nieznanej dacie albo serii >10 powt.
+- Jedyny wyjątek od „bez podpowiedzi ciężarów”: nic nie zapisuje i nie wypełnia kratek. Logika: `src/onerm.ts`.
+
 ## Logowanie przed użyciem (T7, 26.12.2026)
 - Z serwerem (`VITE_SUPABASE_*` ustawione) aplikacja bez konta pokazuje tylko ekran logowania. Nie ma już „Dalej bez konta”.
 - Konto zapisane na urządzeniu (`trener-auth`) wystarcza bez sieci, także gdy token wygasł — na sali bez zasięgu nie wylogowuje.

@@ -277,3 +277,11 @@ table.sheet.grid-prev td.m { color: var(--muted); }
 .bs .vals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (min-width: 900px) { .bs-wrap { align-items: center; } .bs { border-radius: 20px; } }
 main.gate { padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }
+/* T19: rozpiska dojścia do 1RM */
+table.maxplan { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.maxplan td { padding: 8px 6px; border-bottom: 1px solid var(--line); }
+table.maxplan tr.grp td { padding-top: 14px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; border-bottom: 0; }
+table.maxplan td.n { width: 24px; color: var(--muted); }
+table.maxplan td.kg { font-weight: 700; white-space: nowrap; }
+table.maxplan tr.attempt td.kg { color: var(--accent); }
+table.maxplan tr.optional td { color: var(--muted); }
