@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import type { PlanDay, PlanItem } from '../db'
-import { fmtDate, fmtNum, heaviest, loadKg, lowerBound, parseNum } from '../logic'
+import { fmtDate, fmtNum, heaviest, ladderOf, loadKg, lowerBound, parseNum, parseRung, repsRange } from '../logic'
 import { parseReps } from '../contract'
 import { go, useToast } from '../ui'
 
@@ -10,6 +10,16 @@ import { go, useToast } from '../ui'
 const drafts = new Map<string, { name: string; days: PlanDay[]; description: string }>()
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+/** Buglog #6: reguła progresji pozycji planu jednym zdaniem — to samo liczy znak wodny na sali (logic.progressionTarget). */
+function ruleLine(it: PlanItem): string {
+  const l = ladderOf(it)
+  if (!l.length) return 'Podaj serie i przedział powtórzeń (np. 3 × 6–12) — wtedy na sali podpowiedź pokaże cel na dziś. Bez tego: jak ostatnio.'
+  const r = (x: { sets: number; reps: number }) => `${x.sets}×${x.reps}`
+  const steps = l.length > 6 ? `${r(l[0])} → ${r(l[1])} → … → ${r(l[l.length - 1])}` : l.map(r).join(' → ')
+  const up = it.stepKg != null ? `dokładasz ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}` : it.stepText ? `${it.stepText} i wracasz na ${r(l[0])}` : 'zostajesz na górze (wpisz skok, żeby dokładać)'
+  return `Szczeble: ${steps}. Szczebel zaliczony = tyle serii na ciężarze roboczym, każda z co najmniej tyloma powtórzeniami. Po zaliczeniu ${r(l[l.length - 1])} ${up}.`
+}
+
 const nextLabel = (days: PlanDay[]) => [...LETTERS].find((l) => !days.some((d) => d.name.trim().toUpperCase() === l)) ?? `${days.length + 1}`
 
 export default function PlanEdit({ id }: { id: string }) {
@@ -160,8 +170,8 @@ export default function PlanEdit({ id }: { id: string }) {
           placeholder="np. Dokładam, gdy wszystkie serie robocze dojdą do góry; po skoku zaczynam od dołu." />
       </label>
       <p className="sub" style={{ margin: 0 }}>
-        Treningi robisz po kolei: po {days[0]?.name || 'A'} aplikacja podpowie {days[1]?.name || 'następny'}. Serie, powtórzenia i obciążenie są opcjonalne —
-        to opis planu widoczny na sali, nie podpowiedź.
+        Treningi robisz po kolei: po {days[0]?.name || 'A'} aplikacja podpowie {days[1]?.name || 'następny'}. Serie, przedział powtórzeń i skok są regułą progresji:
+        na sali podpowiedź w kratkach pokazuje cel na dziś wyliczony z tej reguły i z ostatniej sesji.
       </p>
 
       <div className="grid2">
@@ -202,6 +212,10 @@ export default function PlanEdit({ id }: { id: string }) {
                   <button className="iconbtn" aria-label="Więcej" onClick={() => setOpen(more ? null : key)}>{more ? '−' : '⋯'}</button>
                   {more && (
                     <div className="itemmore">
+                      <label className="lbl">Serie<input className="field" inputMode="numeric" placeholder="np. 3" value={it.sets ?? ''}
+                        onChange={(e) => updItem(di, ii, { sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} /></label>
+                      <label className="lbl">Przedział powtórzeń<input className="field" placeholder="np. 6–12" value={it.reps ?? ''}
+                        onChange={(e) => updItem(di, ii, { reps: e.target.value || null })} /></label>
                       <label className="lbl">Obciążenie<input className="field" placeholder="np. 85 albo fiolet" value={it.load ?? ''}
                         onChange={(e) => updItem(di, ii, { load: e.target.value || null })} /></label>
                       <label className="lbl">RIR<input className="field" placeholder="np. 1–2" value={it.rir ?? ''}
@@ -221,6 +235,18 @@ export default function PlanEdit({ id }: { id: string }) {
                         )}
                         {kgMode && it.stepKg != null && top != null && lb == null && <span className="sub">Dół liczy się dla góry 3–12 i znanego ciężaru (obciążenie w planie albo ostatnia sesja).</span>}
                       </div>
+                      <label className="lbl wide"><span>Szczeble progresji<small> · opcjonalnie; bez nich co jedno powtórzenie w przedziale</small></span>
+                        <input key={`ladder-${(it.ladder ?? []).join(',')}`} className="field"
+                          placeholder={ladderOf({ ...it, ladder: null }).map((x) => `${x.sets}x${x.reps}`).join(', ') || 'np. 3x6, 3x8, 3x10, 3x11, 3x12'}
+                          defaultValue={(it.ladder ?? []).join(', ')}
+                          onBlur={(e) => {
+                            const list = e.target.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean)
+                            const ok = list.filter((x) => parseRung(x))
+                            if (ok.length !== list.length) toast({ text: 'Szczebel zapisuj jako serie x powtórzenia, np. 3x8. Pominięto: ' + list.filter((x) => !parseRung(x)).join(', ') })
+                            updItem(di, ii, { ladder: ok.length ? ok.map((x) => x.toLowerCase().replace(/\s+/g, '').replace('×', 'x')) : null })
+                          }} /></label>
+                      {it.reps && !repsRange(it.reps) && !(it.ladder ?? []).length && <div className="lbl wide sub warn">Przedział „{it.reps}” to tekst — podpowiedź na sali go nie użyje. Zapisz go jako np. 6–12.</div>}
+                      <div className="lbl wide sub">{ruleLine(it)}</div>
                       <label className="lbl">Wariant<input className="field" placeholder="np. Smith, z pasem" value={it.variant ?? ''}
                         onChange={(e) => updItem(di, ii, { variant: e.target.value || null })} /></label>
                       <label className="lbl wide">Notatka<input className="field" placeholder="np. pauza na dole, tempo 3-0-1" value={it.note ?? ''}

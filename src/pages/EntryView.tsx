@@ -4,8 +4,8 @@ import * as data from '../data'
 import { db, type ExerciseMode, type SetRow } from '../db'
 import ProgressChart from '../chart'
 import {
-  EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSet, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
-  pickMeasure, planShort, progressPoints, sessionLabel, watermark,
+  EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSetLong, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
+  pickMeasure, planShort, progressionTarget, progressPoints, sessionLabel, watermark,
 } from '../logic'
 import { BottomSheet, useToast, useWakeLock } from '../ui'
 import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
@@ -124,7 +124,8 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const rowsH = history ?? []
   const measure = pickMeasure(rowsH, mode, exercise?.counterweight, exercise?.levels)
   const points = progressPoints(rowsH.slice(0, 8), measure, exercise?.levels)
-  const lastLine = prev ? `${prevSession ? sessionLabel(prevSession) : 'ostatnio'}: ${prev.mode === 'text' ? prev.text ?? '' : doneSets(prev.sets).map(fmtSet).join(', ')}` : 'pierwszy raz'
+  const lastLine = prev ? `${prevSession ? sessionLabel(prevSession) : 'ostatnio'}: ${prev.mode === 'text' ? prev.text ?? '' : doneSets(prev.sets).map(fmtSetLong).join(' · ')}` : 'pierwszy raz'
+  const target = !closed && !slot?.alt ? progressionTarget(mode, planned, prev?.sets ?? null) : null
   const planLine = slot?.alt ? `w miejsce: ${allNames?.get(planned!.exerciseId)?.name ?? '—'}` : planShort(planned)
   const allVariants = [...new Set([...(variants ?? []), ...(entry.variant ? [entry.variant] : [])])]
   const base = mode === 'weight' && !exercise?.counterweight ? maxBase(rowsH) : null
@@ -134,7 +135,12 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     <div className="stack" style={{ maxWidth: 560 }}>
       <a className="back" href={`#/s/${sessionId}`}>‹ {session.dayName}</a>
       <h1 style={{ marginBottom: 0 }}>{exercise?.name ?? entry.nameSnapshot ?? entry.exerciseId}</h1>
-      {entry.swappedFrom && <div className="sub">zamiast: {entry.swappedFrom}</div>}
+      {entry.swappedFrom && (
+        <div className="line">
+          <span className="sub">zamiast: {entry.swappedFrom}</span>
+          <button className="linkbtn acc" onClick={() => swap(entry.swappedFrom!)}>przywróć z planu</button>
+        </div>
+      )}
       {closed && <div className="callout">Poprawiasz sesję z {sessionLabel(session)}. Poprzednia wersja zostaje w historii zmian.</div>}
 
       <div className="panel stack" style={{ gap: 4, padding: '10px 12px' }}>
@@ -144,7 +150,9 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
             <ProgressChart points={points} measure={measure} levels={exercise?.levels} compact />
           </>
         ) : <a className="sub" href={`#/historia/c/${encodeURIComponent(entry.exerciseId)}`}>cała historia ›</a>}
-        <div className="row sub" style={{ flexWrap: 'wrap' }}><span>{lastLine}</span>{planLine && <span>plan {planLine}</span>}</div>
+        <div className="sub">{lastLine}</div>
+        {planLine && <div className="sub">plan {planLine}</div>}
+        {target && <div className="sub">dziś: <b>{target.why}</b></div>}
       </div>
       {(planned?.note || altNote || exercise?.note) && (
         <div className="exnote">{[slot?.alt ? altNote : planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>

@@ -5,6 +5,9 @@ Ten folder to nowy produkt. Stary silnik (`../trener/`), skille i `../docs/` to 
 Zasady produktu (discovery, `../docs/discovery.md`): **notatnik, nie trener**. Nigdy: podpowiedzi ciężarów, minutnik włączony domyślnie,
 odklikiwanie serii, oceny, nieproszone powiadomienia.
 Jedyny wyjątek: rozpiska dojścia do 1RM (T19, `src/onerm.ts`) — tylko po świadomym otwarciu, nic nie zapisuje i nie wypełnia kratek.
+Zmiana decyzji (Paweł, 26.12.2026, `../docs/buglog-review-2026-12-26.md` #2/#6): znak wodny kratek pokazuje cel na dziś
+z reguły progresji zapisanej w planie (serie, przedział, skok, szczeble — PROG-001, `logic.progressionTarget`).
+Liczy kod, nie model; bez reguły w planie kratki przepisują ostatnią sesję jak dotąd. Kratka nic nie zapisuje bez stuknięcia.
 Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
 
 Kod:

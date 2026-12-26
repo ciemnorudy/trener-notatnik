@@ -33,6 +33,8 @@ export default function App() {
   const inboxCount = useLiveQuery(async () => (await data.inbox()).length + (await data.measurementInbox()).length, [], 0)
   const pending = useSyncEngine()
   const sync = useSyncState()
+  // buglog #1: w trakcie sesji ekran startowy jest niedostępny — „Trening” to bieżąca sesja
+  const open = useLiveQuery(async () => (await data.openSession()) ?? null, [])   // undefined = jeszcze się wczytuje
   // P8: sesja zamyka się sama po AUTO_CLOSE_H h bez wpisu — sprawdzane przy starcie, powrocie do aplikacji i co 5 min
   useEffect(() => {
     const check = () => { if (document.visibilityState === 'visible') data.closeOpenSessions().catch(() => {}) }
@@ -60,6 +62,8 @@ export default function App() {
   else if (top === 'uwaga') page = <Inbox />
   else if (top === 'ustawienia') page = <Settings />
   else if (top === 'konto') page = <Login />
+  else if (open === undefined) page = null
+  else if (open) page = <SessionView key={open.id} id={open.id} />
   else page = <Start />
 
   return (

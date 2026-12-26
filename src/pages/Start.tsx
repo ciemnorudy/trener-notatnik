@@ -84,8 +84,8 @@ export default function Start() {
         </div>
       )}
 
-      {plan && plan.days.map((d) => (
-        (!open || open.dayId !== d.id) && (
+      {plan && !open && plan.days.map((d) => (
+        (
           <button key={d.id} className={`big day ${!open && d.id === next ? 'primary' : ''}`} onClick={() => start(d.id)}>
             <div className="k">{d.name}</div>
           </button>

@@ -101,6 +101,33 @@ export async function exerciseUsage(): Promise<Map<string, { entries: number; pl
   return out
 }
 
+/**
+ * Buglog #4: rozdzielenie ćwiczenia, które w arkuszu dzieliło wiersz z innym (np. „Podciąganie lub ściąganie drążka”).
+ * Zapisy z danym wariantem przechodzą do ćwiczenia `toName` (nowe, jeśli nie ma). Wariant zostaje przy zapisie,
+ * bo niesie informację (np. kolor gumy). Każdy przeniesiony zapis = wpis w historii zmian i nowa rewizja sesji (K4).
+ */
+export async function moveVariantToExercise(fromId: string, variants: string[], toName: string): Promise<{ moved: number; to: Exercise }> {
+  const want = new Set(variants.map((v) => norm(v).toLowerCase()).filter(Boolean))
+  if (!want.size) throw new Error('Wybierz wariant do przeniesienia')
+  if (!norm(toName)) throw new Error('Wpisz, do jakiego ćwiczenia przenieść')
+  const to = await ensureExercise(toName)
+  if (to.id === fromId) throw new Error('To to samo ćwiczenie')
+  let moved = 0
+  await db.transaction('rw', db.entries, db.sessions, db.changes, async () => {
+    const list = (await db.entries.where('exerciseId').equals(fromId).toArray())
+      .filter((e) => !e.deletedAt && e.variant && want.has(norm(e.variant).toLowerCase()))
+    const ts = now()
+    for (const e of list) {
+      await db.entries.put({ ...e, exerciseId: to.id, nameSnapshot: to.name, updatedAt: ts })
+      await touchSession(e.sessionId)
+      await db.changes.add({ at: ts, entity: 'entry', entityId: e.id, before: { exerciseId: fromId, nameSnapshot: e.nameSnapshot },
+        after: { exerciseId: to.id, nameSnapshot: to.name }, device: device(), reason: `rozdzielenie ćwiczenia: wariant „${e.variant}”` })
+      moved++
+    }
+  })
+  return { moved, to }
+}
+
 /** E8: szczeble bez pustych i bez powtórzeń (po normalizacji jak przy dopasowaniu serii). */
 function cleanLevels(list: string[] | undefined): string[] {
   const out: string[] = []
@@ -441,7 +468,9 @@ export async function swapExercise(entryId: string, name: string): Promise<Entry
   }
   const s = await db.sessions.get(e.sessionId)
   if (!s) throw new Error('Brak sesji')
-  const fresh = { ...newEntry(s, ex.id, ex.name, e.order + 1, prev?.variant ?? null), swappedFrom: e.nameSnapshot ?? from }
+  // powrót do ćwiczenia z planu (buglog #5) nie jest kolejną zamianą
+  const restoring = !!e.swappedFrom && same(e.swappedFrom, ex.name)
+  const fresh = { ...newEntry(s, ex.id, ex.name, e.order + 1, prev?.variant ?? null), swappedFrom: restoring ? null : e.nameSnapshot ?? from }
   await db.transaction('rw', db.entries, db.sessions, async () => {
     const later = (await sessionEntries(e.sessionId)).filter((x) => x.order > e.order)
     for (const x of later) await db.entries.update(x.id, { order: x.order + 1, updatedAt: now() })

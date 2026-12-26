@@ -38,6 +38,7 @@ export default function Exercises() {
   const [editing, setEditing] = useState<string | null>(null)        // id | 'new'
   const [form, setForm] = useState<Form>(toForm())
   const [err, setErr] = useState<string | null>(null)
+  const [split, setSplit] = useState<{ variants: string[]; to: string } | null>(null)
   const toast = useToast()
   if (!list) return null
 
@@ -48,6 +49,7 @@ export default function Exercises() {
 
   const edit = (e?: Exercise) => {
     setErr(null)
+    setSplit(null)
     setEditing(e?.id ?? 'new')
     setForm(toForm(e ?? ({ name: q.trim() } as Exercise)))
   }
@@ -67,6 +69,20 @@ export default function Exercises() {
     await data.setExerciseArchived(e.id, on)
     setEditing(null)
     toast({ text: on ? `„${e.name}” w archiwum — historia zostaje` : `Przywrócono „${e.name}”` })
+  }
+
+  /** Buglog #4: przeniesienie zapisów z wybranymi wariantami do innego ćwiczenia. */
+  const doSplit = async (e: Exercise) => {
+    if (!split) return
+    setErr(null)
+    try {
+      const r = await data.moveVariantToExercise(e.id, split.variants, split.to)
+      setSplit(null)
+      setEditing(null)
+      toast({ text: `Przeniesiono ${r.moved} ${r.moved === 1 ? 'zapis' : 'zapisów'} do „${r.to.name}”. Sposób zapisu ustawisz w jego ustawieniach.` })
+    } catch (x) {
+      setErr((x as Error).message)
+    }
   }
 
   const editor = (e?: Exercise) => (
@@ -123,6 +139,28 @@ export default function Exercises() {
           ? <button className="btn ghost" onClick={() => archive(e, false)}>Przywróć</button>
           : <button className="btn ghost danger" onClick={() => archive(e, true)}>Do archiwum</button>)}
       </div>
+      {e && (variants?.get(e.id)?.size ?? 0) > 0 && (
+        <details className="morebox" open={!!split}>
+          <summary>Przenieś wariant do innego ćwiczenia</summary>
+          <div className="stack" style={{ marginTop: 10 }}>
+            <small className="sub">Gdy pod jedną nazwą zapisywane były dwa różne ćwiczenia (np. ściąganie drążka i podciąganie z gumą).
+              Zapisy z zaznaczonymi wariantami przejdą do wskazanego ćwiczenia razem z wariantem. Zmiana trafia do historii zmian.</small>
+            <div className="chips">
+              {[...(variants?.get(e.id) ?? [])].sort().map((v) => {
+                const on = !!split?.variants.includes(v)
+                return <button key={v} type="button" className={`chip ${on ? 'on' : ''}`}
+                  onClick={() => { const cur = split ?? { variants: [], to: '' }; setSplit({ ...cur, variants: on ? cur.variants.filter((x) => x !== v) : [...cur.variants, v] }) }}>{v}</button>
+              })}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <input className="field" list="ex-all" placeholder="do ćwiczenia, np. Podciąganie z gumą" value={split?.to ?? ''}
+                onChange={(x) => setSplit({ variants: split?.variants ?? [], to: x.target.value })} />
+              <button className="btn" disabled={!split?.variants.length || !split.to.trim()} onClick={() => doSplit(e)}>Przenieś</button>
+              <datalist id="ex-all">{list.filter((x) => x.id !== e.id).map((x) => <option key={x.id} value={x.name} />)}</datalist>
+            </div>
+          </div>
+        </details>
+      )}
       {e && (usage?.get(e.id)?.entries ?? 0) > 0 && <a href={`#/historia/c/${encodeURIComponent(e.id)}`}>Cała historia ćwiczenia ›</a>}
       {e && <small className="sub">Zmiana nazwy nie zmienia zapisanych treningów — w historii zostaje nazwa z dnia treningu.</small>}
     </div>

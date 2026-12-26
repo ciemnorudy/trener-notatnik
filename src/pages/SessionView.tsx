@@ -3,8 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
 import { db, type Entry, type Exercise, type PlanItem, type SetRow } from '../db'
 import {
-  AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtSets, fmtTime, incomplete, minutes,
-  parseNum, planShort, sameSet, sessionLabel, slotCount, suspectCount, watermark,
+  AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtTime, incomplete, minutes,
+  fmtSetLong, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark,
 } from '../logic'
 import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
 
@@ -67,6 +67,7 @@ export default function SessionView({ id }: { id: string }) {
   const [acked, setAcked] = useSetting<string[]>('incompleteAck', [])
   const [hintOff, setHintOff] = useSetting('hint.slots', false)
   const [adding, setAdding] = useState('')
+  const [confirmDrop, setConfirmDrop] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ row: Row; idx: number } | null>(null)
   const [edit, setEdit] = useState<{ row: Row; idx: number; reps: string; load: string } | null>(null)
@@ -138,10 +139,31 @@ export default function SessionView({ id }: { id: string }) {
     go(`/s/${id}/e/${e.id}`)
   }
 
+  /** Buglog #5: powrót do ćwiczenia z planu po zamianie (wyniki zamiennika zostają przy nim). */
+  const restore = async (e: Entry) => {
+    if (!e.swappedFrom) return
+    const back = await data.swapExercise(e.id, e.swappedFrom)
+    toast({ text: back.id === e.id ? `Przywrócono: ${e.swappedFrom}` : `Dodano z powrotem: ${e.swappedFrom} — wyniki zamiennika zostają` })
+  }
+
   const remove = async () => {
     await data.deleteSession(id)
     go('/')
     toast({ text: 'Sesja usunięta', undo: () => data.restoreSession(id) })
+  }
+
+  /** Buglog #1: koniec sesji świadomie — zapis albo porzucenie (porzucona = usunięta, z „Cofnij”). */
+  const finish = async () => {
+    await data.finishSession(id)
+    go('/')
+    toast({ text: 'Sesja zapisana', undo: () => data.reopenSession(id).then(() => go(`/s/${id}`)) })
+  }
+  const drop = async () => {
+    if (!confirmDrop) return setConfirmDrop(true)
+    setConfirmDrop(false)
+    await data.deleteSession(id)
+    go('/')
+    toast({ text: 'Sesja porzucona', undo: () => data.restoreSession(id) })
   }
 
   // pasek postępu (P3): każda seria sesji, kolejność dowolna
@@ -157,7 +179,7 @@ export default function SessionView({ id }: { id: string }) {
 
   return (
     <div className="stack" style={{ maxWidth: 640 }}>
-      <a className="back" href={open ? '#/' : '#/historia'}>‹ {open ? 'Start' : 'Historia'}</a>
+      {!open && <a className="back" href="#/historia">‹ Historia</a>}
       <div className="row" style={{ alignItems: 'baseline' }}>
         <h1 style={{ margin: 0 }}>{session.dayName}</h1>
         <span className="sub">{open && session.startedAt ? `od ${fmtTime(session.startedAt)}` : sessionLabel(session)}</span>
@@ -199,7 +221,8 @@ export default function SessionView({ id }: { id: string }) {
         const inc = !open && !r.alt ? incomplete(e, r.item?.sets) : null
         const sus = e.mode !== 'text' && e.sets.some((s) => s.flag === 'suspect')
         const plan = r.alt ? `w miejsce: ${r.mainName ?? '—'}` : planShort(r.item)
-        const meta = [plan, r.prev ? `ostatnio ${fmtSets(r.prev.sets)}` : 'pierwszy raz'].filter(Boolean).join(' · ')
+        const lastSets = r.prev ? (r.prev.mode === 'text' ? r.prev.text ?? '' : doneSets(r.prev.sets).map(fmtSetLong).join(' · ')) : ''
+        const target = open && !r.alt ? progressionTarget(mode(r), r.item, r.prev?.sets ?? null) : null
         const others = e.events.filter((x) => x !== 'Skip')
         return (
           <div key={e.id} className={`card ex ${sk ? 'skipped' : ''}`}>
@@ -210,8 +233,12 @@ export default function SessionView({ id }: { id: string }) {
               {sus && <span className="pill warn">!</span>}
               <span className="more" aria-hidden>›</span>
             </a>
-            {!sk && <div className="prev">{meta}</div>}
-            {e.swappedFrom && <div className="prev">zamiast: {e.swappedFrom}</div>}
+            {!sk && plan && <div className="prev">{r.alt ? plan : `plan ${plan}`}</div>}
+            {!sk && <div className="prev">{r.prev ? `ostatnio: ${lastSets}` : 'pierwszy raz'}</div>}
+            {!sk && target && <div className="prev">dziś: {target.why}</div>}
+            {e.swappedFrom && (
+              <div className="prev">zamiast: {e.swappedFrom}{open && <> · <button className="linkbtn acc" onClick={() => restore(e)}>przywróć z planu</button></>}</div>
+            )}
             {!sk && (e.mode === 'text' ? (
               <a className="prev" href={`#/s/${id}/e/${e.id}`}>dziś: {e.text?.trim() || 'zapis tekstem, pusty'}</a>
             ) : (
@@ -255,6 +282,14 @@ export default function SessionView({ id }: { id: string }) {
 
       <div className="sub">{exercisesN(entries.length)} · {nSets} serii</div>
       {!open && <button className="btn ghost danger" onClick={remove}>Usuń sesję</button>}
+      {open && (
+        <div className="panel stack">
+          <button className="btn primary block" onClick={finish}>Zapisz sesję</button>
+          <button className="btn ghost danger block" onClick={drop} onBlur={() => setConfirmDrop(false)}>
+            {confirmDrop ? 'Na pewno porzucić? Wpisy tej sesji znikną' : 'Porzuć sesję'}
+          </button>
+        </div>
+      )}
 
       {menu && (() => {
         const cur = menu.row.entry.sets[menu.idx]

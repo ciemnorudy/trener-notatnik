@@ -222,7 +222,8 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
           name: null,
           exercises: d.items.map((it, ii) => {
             const r = parseReps(it.reps)
-            const has = it.sets != null || blank(it.reps) || blank(it.load) || blank(it.rir) || it.stepKg != null || blank(it.stepText)
+            const ladder = (it.ladder ?? []).map((x) => x.trim()).filter(Boolean)
+            const has = it.sets != null || blank(it.reps) || blank(it.load) || blank(it.rir) || it.stepKg != null || blank(it.stepText) || ladder.length > 0
             return {
               order: ii,
               exercise_id: it.exerciseId,
@@ -230,7 +231,7 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
               default_variant: blank(it.variant),
               prescription: has
                 ? {
-                    sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder: [], load: blank(it.load), text: blank(it.reps),
+                    sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder, load: blank(it.load), text: blank(it.reps),
                     rir: blank(it.rir), step_kg: it.stepKg ?? null, step_text: blank(it.stepText),
                   }
                 : null,
@@ -334,6 +335,7 @@ export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string)
             exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps,
             load: p?.load ?? null, variant: it.default_variant ?? null, note: it.note ?? null,
             rir: p?.rir ?? null, stepKg: p?.step_kg ?? null, stepText: p?.step_text ?? null,
+            ...(p?.ladder?.length ? { ladder: [...p.ladder] } : {}),
             alternatives: (it.alternatives ?? []).map((a) => ({ exerciseId: a.exercise_id ?? a.name, variant: a.default_variant ?? null, note: a.note ?? null })),
           }
         }),

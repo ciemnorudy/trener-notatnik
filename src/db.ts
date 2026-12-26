@@ -30,6 +30,7 @@ export interface PlanItem {
   rir?: string | null       // Q1: „1–2”
   stepKg?: number | null    // Q2: skok w kg…
   stepText?: string | null  // …albo opis progresji („lżejsza guma”)
+  ladder?: string[] | null  // szczeble progresji, np. ["3x6", "3x8", "3x10"]; brak = co jedno powtórzenie w przedziale
   alternatives?: PlanAlt[]  // Q3: inne ćwiczenia na to miejsce (↳)
 }
 

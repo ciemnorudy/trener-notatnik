@@ -93,6 +93,22 @@ describe('kontrakt trener.program/2', () => {
   })
 })
 
+describe('szczeble progresji w kontrakcie (buglog #6, pole ladder istnieje w program/2)', () => {
+  it('szczeble planu idą do prescription.ladder, przechodzą schemat i wracają bez strat', async () => {
+    const pull = await data.ensureExercise('Lat pull down')
+    const plan = await data.savePlan('FBW', [{ ...data.newDay('A'), items: [
+      { exerciseId: pull.id, sets: 3, reps: '6–12', stepKg: 2.5, ladder: ['3x6', '3x8', '3x10', '3x11', '3x12'] },
+      { exerciseId: pull.id, ladder: ['3x8'] },
+    ] }])
+    const [doc] = (await data.exportContract()).programs
+    expect(v2(doc) ? [] : v2.errors).toEqual([])
+    expect(doc.days[0].exercises[0].prescription!.ladder).toEqual(['3x6', '3x8', '3x10', '3x11', '3x12'])
+    expect(doc.days[0].exercises[1].prescription).not.toBeNull()          // same szczeble to już recepta
+    const days = fromContractDays(doc, (l) => plan.days.find((d) => d.name === l)!.id)
+    expect(days[0].items[0].ladder).toEqual(['3x6', '3x8', '3x10', '3x11', '3x12'])
+  })
+})
+
 describe('opis planu (Q5)', () => {
   it('przechodzi na kolejne wersje (aktywacja, zmiana) i do kopii; zmiana opisu = nowa wersja', async () => {
     const a = await recipePlan('Zasady A')
