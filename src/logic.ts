@@ -264,11 +264,12 @@ export const MEASURES: Record<Measure, { label: string; unit: string; help: stri
 }
 
 /** Wartość jednej sesji ćwiczenia w danej mierze; null, gdy nie ma z czego liczyć. */
-export function entryValue(sets: SetRow[], measure: Measure, levels?: string[]): number | null {
+/** variant: gdy seria nie ma opisu gumy, liczy się wariant wpisu (np. „Czerwona guma” z importu arkusza). */
+export function entryValue(sets: SetRow[], measure: Measure, levels?: string[], variant?: string | null): number | null {
   const done = doneSets(sets)
   if (!done.length) return null
   if (measure === 'level') {
-    const ls = done.map((s) => levelOf(s.assist, levels)).filter((x): x is number => x !== null)
+    const ls = done.map((s) => levelOf(s.assist || variant, levels)).filter((x): x is number => x !== null)
     return ls.length ? Math.max(...ls) : null
   }
   if (measure === 'reps') return done.reduce((n, s) => n + (s.reps ?? 0), 0)
@@ -286,7 +287,7 @@ export function progressPoints(rows: { entry: Entry; session: Session }[], measu
   const out: ProgressPoint[] = []
   asc.forEach(({ entry, session }, x) => {
     if (entry.mode === 'text') return
-    const value = entryValue(entry.sets, measure, levels)
+    const value = entryValue(entry.sets, measure, levels, entry.variant)
     if (value !== null) out.push({ x, value, variant: entry.variant ?? 'podstawowy', entry, session })
   })
   return out
@@ -300,7 +301,7 @@ export function pickMeasure(rows: { entry: Entry }[], mode: QuickMode | undefine
   const m = measureFor(mode, counterweight, levels)
   if (m === 'level') {
     // lista gum jest, ale żadna seria do niej nie pasuje → jak dotąd suma powtórzeń
-    return rows.some((r) => r.entry.mode !== 'text' && entryValue(r.entry.sets, 'level', levels) !== null) ? 'level' : 'reps'
+    return rows.some((r) => r.entry.mode !== 'text' && entryValue(r.entry.sets, 'level', levels, r.entry.variant) !== null) ? 'level' : 'reps'
   }
   if (m !== 'e1rm') return m
   const withSets = rows.filter((r) => r.entry.mode !== 'text' && doneSets(r.entry.sets).length)

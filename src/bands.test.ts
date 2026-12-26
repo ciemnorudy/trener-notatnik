@@ -52,6 +52,9 @@ describe('miara „guma” (E10)', () => {
   it('najtrudniejsza guma w sesji; serie spoza listy nie liczą się, ale nie psują sesji', () => {
     expect(entryValue([band(8, 'czarna'), band(6, 'fioletowa guma'), band(5, 'zielona')], 'level', LEVELS)).toBe(2)
     expect(entryValue([band(8, 'zielona')], 'level', LEVELS)).toBeNull()
+    // seria bez opisu gumy (import arkusza): liczy się wariant wpisu
+    expect(entryValue([{ reps: 6, kg: null }], 'level', LEVELS, 'Czerwona guma')).toBe(3)
+    expect(entryValue([band(6, 'czarna')], 'level', LEVELS, 'Czerwona guma')).toBe(1)
     expect(measureFor('assist', false, LEVELS)).toBe('level')
     expect(measureFor('assist', false, [])).toBe('reps')
     expect(measureFor('weight', false, LEVELS)).toBe('e1rm')

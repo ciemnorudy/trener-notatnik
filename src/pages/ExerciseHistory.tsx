@@ -41,7 +41,7 @@ export default function ExerciseHistory({ id }: { id: string }) {
           const sets = e.mode === 'text' ? e.text ?? '' : fmtSets(e.sets)
           const extra = [e.variant, ...e.events, e.swappedFrom ? `zamiast: ${e.swappedFrom}` : null].filter(Boolean).join(' · ')
           const sus = e.sets.some((x) => x.flag === 'suspect')
-          const val = e.mode === 'text' ? null : entryValue(e.sets, measure, levels)
+          const val = e.mode === 'text' ? null : entryValue(e.sets, measure, levels, e.variant)
           return (
             <button key={e.id} className="card" onClick={() => go(`/s/${s.id}/e/${e.id}`)}>
               <div className="row">
