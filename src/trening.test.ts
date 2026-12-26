@@ -62,7 +62,7 @@ async function planA() {
 }
 
 describe('zapis kratką (T15, T17)', () => {
-  it('stuknięcie zapisuje serię, pominięcie zostaje w danych, ale nie w kontrakcie', async () => {
+  it('stuknięcie zapisuje serię, pominięcie zostaje w danych i w kontrakcie /3', async () => {
     const plan = await planA()
     const s = await data.startSession(plan, plan.days[0].id)
     const [e] = await data.sessionEntries(s.id)
@@ -74,7 +74,8 @@ describe('zapis kratką (T15, T17)', () => {
     expect(saved.sets[2].skipped).toBe(true)
     expect(incomplete(saved, 3)).toBeNull()
     const doc = toContractSession((await db.sessions.get(s.id))!, [saved], new Map(), new Map(), { user_id: 'u', device_id: 'd' } as never)
-    expect(doc.exercises[0].sets.length).toBe(2)
+    expect(doc.exercises[0].sets.map((x) => [x.order, x.reps, x.kg, x.skipped ?? false])).toEqual([[0, 5, 110, false], [1, 4, 110, false], [2, null, null, true]])
+    expect(doc.exercises[0].status).toBe('done')
   })
   it('wyczyszczenie ostatniej kratki skraca serie; „Cofnij” dostaje poprzedni stan', async () => {
     const plan = await planA()

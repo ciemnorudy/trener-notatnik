@@ -776,7 +776,7 @@ export async function identity(): Promise<Identity> {
   return { userId: await getSetting('userId', 'local'), deviceId }
 }
 
-/** Eksport w formacie wymiany (kontrakty trener.session/2 i trener.program/2). Bez usuniętych. */
+/** Eksport w formacie wymiany (kontrakty trener.session/3 i trener.program/2). Bez usuniętych. */
 /**
  * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/2` — bieżąca wersja planu.
  * Bez sesji, bez pomiarów, bez historii wersji.

@@ -144,8 +144,8 @@ describe('kontrakt', () => {
   })
 })
 
-describe('kontrakt trener.session/2 (S1, S6)', () => {
-  it('status sesji: aktywna i usunięta przechodzą schemat v2; v1 bez statusu czyta się jako aktywna', async () => {
+describe('kontrakt trener.session/3 (S1, S6, S7, S8)', () => {
+  it('status sesji: aktywna i usunięta przechodzą schemat v3; v1 bez statusu czyta się jako aktywna', async () => {
     const plan = await planAB()
     const s = await data.startSession(plan, plan.days[0].id)
     const who = { userId: '00000000-0000-4000-8000-000000000001', deviceId: '00000000-0000-4000-8000-000000000002' }
@@ -153,7 +153,7 @@ describe('kontrakt trener.session/2 (S1, S6)', () => {
     const plans = new Map((await db.plans.toArray()).map((p) => [p.id, p]))
     const live = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
     expectValid(validSession, live)
-    expect([live.schema, live.status]).toEqual(['trener.session/2', 'active'])
+    expect([live.schema, live.status]).toEqual(['trener.session/3', 'active'])
     await data.deleteSession(s.id)
     const del = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
     expectValid(validSession, del)
@@ -162,5 +162,28 @@ describe('kontrakt trener.session/2 (S1, S6)', () => {
     const { status: _s, ...v1 } = { ...live, schema: 'trener.session/1' as const }
     expect(fromContractSession(v1, { planId: null, dayId: null }).session.deletedAt).toBeNull()
     for (const f of ['example-session.json', 'example-import.json']) expectValid(validSession, schema(f))
+  })
+
+  it('pominięta seria: przechodzi schemat, wraca po synchronizacji na swoim miejscu; v2 bez pola = zwykłe serie (S7, S8)', async () => {
+    const plan = await planAB()
+    const s = await data.startSession(plan, plan.days[0].id)
+    const [e] = await data.sessionEntries(s.id)
+    await data.setSlot(e.id, 0, { reps: 5, kg: 100 })
+    await data.setSlot(e.id, 1, 'skip')
+    await data.setSlot(e.id, 2, { reps: 4, kg: 100 })
+    const who = { userId: '00000000-0000-4000-8000-000000000001', deviceId: '00000000-0000-4000-8000-000000000002' }
+    const plans = new Map((await db.plans.toArray()).map((p) => [p.id, p]))
+    const doc = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), await data.exerciseMap(), plans, who)
+    expectValid(validSession, doc)
+    const back = fromContractSession(doc, { planId: null, dayId: null }).entries.find((x) => x.exerciseId === e.exerciseId)!
+    expect(back.sets.map((x) => [x.reps, x.kg, x.skipped ?? false])).toEqual([[5, 100, false], [null, null, true], [4, 100, false]])
+    // schemat pilnuje, że pominięta seria nie ma wyniku
+    const bad = structuredClone(doc)
+    const ex = bad.exercises.find((x) => x.sets.some((y) => y.skipped))!
+    ex.sets.find((y) => y.skipped)!.reps = 3
+    expect(validSession(bad)).toBe(false)
+    const { status: _st, ...rest } = doc
+    const v2 = { ...rest, status: 'active' as const, schema: 'trener.session/2' as const, exercises: [{ ...doc.exercises[0], sets: [{ order: 0, reps: 5, kg: 100 }] }] }
+    expect(fromContractSession(v2, { planId: null, dayId: null }).entries[0].sets[0].skipped).toBeUndefined()
   })
 })

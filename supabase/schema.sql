@@ -5,7 +5,7 @@
 -- Serwer trzyma WSZYSTKIE rewizje. Brak UPDATE i DELETE dla użytkowników: historia jest nienaruszalna.
 -- Izolacja kont (R5): każdy widzi i dopisuje wyłącznie własne wiersze (RLS).
 
--- ---------- sesje: trener.session/1 ----------
+-- ---------- sesje: trener.session/1–3 ----------
 create table if not exists public.session_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          uuid        not null,
@@ -15,17 +15,17 @@ create table if not exists public.session_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint session_doc_matches check (
-    doc ->> 'schema' in ('trener.session/1', 'trener.session/2')
+    doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3')
     and doc ->> 'id' = id::text
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists session_revisions_received on public.session_revisions (user_id, received_at);
--- migracja /1 → /2 dla bazy założonej wcześniej (iteracja 10, idempotentna)
+-- migracja dla bazy założonej wcześniej (/2: iteracja 10, /3: pominięta seria; idempotentna)
 alter table public.session_revisions drop constraint if exists session_doc_matches;
 alter table public.session_revisions add constraint session_doc_matches check (
-  doc ->> 'schema' in ('trener.session/1', 'trener.session/2')
+  doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3')
   and doc ->> 'id' = id::text
   and (doc ->> 'rev')::int = rev
   and doc ->> 'user_id' = user_id::text

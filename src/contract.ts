@@ -2,7 +2,7 @@ import type { Entry, Exercise, Measurement, Phase, PhaseStatus, PhaseType, Plan,
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
- * (trener.session/2, trener.program/2; odczyt także /1). Czyste funkcje, bez bazy.
+ * (trener.session/3, trener.program/2; odczyt także starszych). Czyste funkcje, bez bazy.
  * Model wewnętrzny aplikacji może się różnić; na zewnątrz wychodzi tylko to.
  */
 
@@ -19,6 +19,7 @@ export interface ContractSet {
   side?: 'L' | 'R' | null
   duration_s?: number | null
   note?: string | null
+  skipped?: boolean            // /3: seria świadomie pominięta (S7); wtedy reps i kg null
 }
 
 export interface ContractExercise {
@@ -36,7 +37,7 @@ export interface ContractExercise {
 }
 
 export interface ContractSession {
-  schema: 'trener.session/1' | 'trener.session/2'   // zapis: /2; odczyt: oba (S6)
+  schema: 'trener.session/1' | 'trener.session/2' | 'trener.session/3'   // zapis: /3; odczyt: wszystkie (S6, S8)
   id: string
   user_id: string
   rev: number
@@ -108,6 +109,7 @@ export function datePrecision(s: Session): ContractSession['date_precision'] {
 }
 
 function toSet(s: SetRow, order: number): ContractSet {
+  if (s.skipped) return { order, reps: null, kg: null, skipped: true }   // S7
   const out: ContractSet = { order, reps: s.reps, kg: s.kg }
   if (s.assist) out.assist = s.assist
   if (s.side) out.side = s.side
@@ -127,9 +129,10 @@ export function toContractExercise(e: Entry, order: number, names: Map<string, E
   const text = blank(e.text)
   const mode: 'sets' | 'text' = e.mode === 'text' && text ? 'text' : 'sets'
   // w trybie tekstowym serie są ukryte przed użytkownikiem, więc nie wychodzą na zewnątrz
-  const sets = mode === 'text' ? [] : e.sets.filter((s) => s.reps !== null || s.kg !== null || s.durationS != null).map(toSet)
+  // pominięta seria zostaje na swoim miejscu (S7); puste sloty odpadają
+  const sets = mode === 'text' ? [] : e.sets.filter((s) => s.skipped || s.reps !== null || s.kg !== null || s.durationS != null).map(toSet)
   const swapped = !!blank(e.swappedFrom)
-  const skipped = !swapped && !sets.length && mode === 'sets' && e.events.includes('Skip')
+  const skipped = !swapped && !sets.some((s) => !s.skipped) && mode === 'sets' && e.events.includes('Skip')
   return {
     order,
     exercise_id: e.exerciseId || null,
@@ -158,7 +161,7 @@ export function toContractSession(
   if (s.source !== 'app' && s.dateNote) importRef.date_note = s.dateNote
   if (s.source !== 'app') importRef.seq = s.sortKey               // kolejność historii bez dat
   return {
-    schema: 'trener.session/2',
+    schema: 'trener.session/3',
     id: s.id,
     user_id: who.userId,
     rev: s.rev ?? 1,
@@ -305,6 +308,7 @@ export function fromContractSession(
         side: st.side ?? null,
         durationS: st.duration_s ?? null,
         note: st.note ?? null,
+        ...(st.skipped ? { skipped: true } : {}),
       })),
       updatedAt: doc.updated_at,
     }

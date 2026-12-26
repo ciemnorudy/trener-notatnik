@@ -69,6 +69,13 @@ W aplikacji: Ustawienia → Wczytaj plik. Ponowny import scala (identyfikatory d
 - Ustawienia ćwiczeń (tryb, odciążenie) nie jadą z planem — kontrakt planu ich nie zawiera.
 - Bez zmian kontraktów i bazy.
 
+## Pominięta seria w kontrakcie (26.12.2026)
+- Seria pominięta z menu kratki („Pomiń serię”, T17) idzie na inne urządzenia i do eksportu, na swoim miejscu.
+- Kontrakt `trener.session/3` (`../docs/kontrakt-sesji-3.md`, S7–S8): pole serii `skipped: true`, wtedy `reps` i `kg` null.
+  Aplikacja czyta /1–/3, zapisuje /3.
+- Baza: `session_revisions` przyjmuje `trener.session/1`, `/2` i `/3` — **uruchom ponownie `supabase/schema.sql`**
+  (migracja idempotentna), inaczej serwer odrzuci nowe rewizje sesji.
+
 ## Usuwanie sesji (iteracja 10)
 - **Usunięcie sesji idzie na wszystkie urządzenia**, cofnięcie usunięcia też. Kontrakt `trener.session/2`
   (`../docs/kontrakt-sesji-2.md`): pole `status` (`active` / `deleted`); usunięcie to nowa rewizja z pełną treścią sesji.
