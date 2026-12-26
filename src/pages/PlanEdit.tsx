@@ -12,12 +12,15 @@ const drafts = new Map<string, { name: string; days: PlanDay[]; description: str
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 /** Buglog #6: reguła progresji pozycji planu jednym zdaniem — to samo liczy znak wodny na sali (logic.progressionTarget). */
-function ruleLine(it: PlanItem): string {
+function ruleLine(it: PlanItem, counterweight = false): string {
   const l = ladderOf(it)
   if (!l.length) return 'Podaj serie i przedział powtórzeń (np. 3 × 6–12) — wtedy na sali podpowiedź pokaże cel na dziś. Bez tego: jak ostatnio.'
   const r = (x: { sets: number; reps: number }) => `${x.sets}×${x.reps}`
   const steps = l.length > 6 ? `${r(l[0])} → ${r(l[1])} → … → ${r(l[l.length - 1])}` : l.map(r).join(' → ')
-  const up = it.stepKg != null ? `dokładasz ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}` : it.stepText ? `${it.stepText} i wracasz na ${r(l[0])}` : 'zostajesz na górze (wpisz skok, żeby dokładać)'
+  const up = it.stepKg != null
+    ? counterweight ? `zmniejszasz odciążenie o ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}` : `dokładasz ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}`
+    // usterka 7: skok opisowy zmieniasz sam — podpowiedź zostaje na górze i przypomina krok z planu
+    : it.stepText ? `zostajesz na górze, a podpowiedź przypomina krok z planu: ${it.stepText} (zmieniasz sam)` : 'zostajesz na górze (wpisz skok, żeby dokładać)'
   return `Szczeble: ${steps}. Szczebel zaliczony = tyle serii na ciężarze roboczym, każda z co najmniej tyloma powtórzeniami. Po zaliczeniu ${r(l[l.length - 1])} ${up}.`
 }
 
@@ -283,7 +286,7 @@ export default function PlanEdit({ id }: { id: string }) {
                             updItem(di, ii, { ladder: ok.length ? ok.map((x) => x.toLowerCase().replace(/\s+/g, '').replace('×', 'x')) : null })
                           }} /></label>
                       {it.reps && !repsRange(it.reps) && !(it.ladder ?? []).length && <div className="lbl wide sub warn">Przedział „{it.reps}” to tekst — podpowiedź na sali go nie użyje. Zapisz go jako np. 6–12.</div>}
-                      <div className="lbl wide sub">{ruleLine(it)}</div>
+                      <div className="lbl wide sub">{ruleLine(it, !!exercises?.get(it.exerciseId)?.counterweight)}</div>
                         </div>
                       </details>
                       <div className="row wide" style={{ justifyContent: 'flex-start' }}>

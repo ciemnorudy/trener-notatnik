@@ -339,6 +339,36 @@ export async function previousEntry(exerciseId: string, beforeSortKey: number): 
   return undefined
 }
 
+/**
+ * Podstawa celu z reguły planu: ostatnie wykonanie ćwiczenia z seriami, z pominięciem sesji oznaczonych „Deload”
+ * (P1 z researchu planów) i wpisów w trybie tekstowym, których ukryte serie nie są widoczne (usterka 6).
+ * `skipped` — ile nowszych wpisów pominięto (do zdania „dlaczego”). Data = początek sesji (import: górna granica albo brak).
+ */
+export async function targetBase(exerciseId: string, beforeSortKey: number): Promise<{ entry: Entry; startedAt: string | null; skipped: string[] } | undefined> {
+  const list = await db.entries
+    .where('[exerciseId+sortKey]')
+    .between([exerciseId, -Infinity], [exerciseId, beforeSortKey], true, false)
+    .reverse()
+    .toArray()
+  const skipped: string[] = []
+  for (const e of list) {
+    if (e.deletedAt || !doneSets(e.sets).length) continue
+    const s = await db.sessions.get(e.sessionId)
+    if (!s || s.deletedAt) continue
+    if (e.mode === 'text') { skipped.push('wpis tekstem'); continue }
+    if (e.events.includes('Deload')) { skipped.push('deload'); continue }
+    return { entry: e, startedAt: s.startedAt ?? null, skipped }
+  }
+  return undefined
+}
+
+/** Zdanie do „dlaczego”: co pominięto, licząc cel. */
+export function skippedNote(skipped: string[] | undefined): string | null {
+  if (!skipped?.length) return null
+  const u = [...new Set(skipped)]
+  return `pominięte: ${u.join(', ')}`
+}
+
 /** Cała historia jednego ćwiczenia, od najnowszej sesji (parytet z wierszem arkusza). */
 export async function exerciseHistory(exerciseId: string): Promise<{ entry: Entry; session: Session }[]> {
   return (await historiesByExercise(await db.entries.where('exerciseId').equals(exerciseId).toArray())).get(exerciseId) ?? []
@@ -444,7 +474,13 @@ export async function setSlot(entryId: string, idx: number, value: SetRow | 'ski
   const before = e.sets
   const sets = [...e.sets]
   while (sets.length <= idx) sets.push({ reps: null, kg: null })
-  sets[idx] = value === 'skip' ? { reps: null, kg: null, skipped: true } : value ?? { reps: null, kg: null }
+  // usterka 2: strona L/P, czas i notatka serii nie mają kratki — wpis wyniku ich nie kasuje
+  const old = sets[idx]
+  const keep: Partial<SetRow> = {}
+  if (old?.side != null) keep.side = old.side
+  if (old?.note != null) keep.note = old.note
+  if (old?.durationS != null && value !== 'skip' && value !== null) keep.durationS = old.durationS
+  sets[idx] = value === 'skip' ? { reps: null, kg: null, skipped: true, ...keep } : value ? { ...keep, ...value } : { reps: null, kg: null, ...keep }
   await updateEntry(entryId, { sets })
   return before
 }

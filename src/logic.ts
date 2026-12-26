@@ -27,15 +27,22 @@ export function fmtNum(n: number | null | undefined): string {
 
 /** Wiersz serii coś zawiera: wynik albo świadome pominięcie (T17). */
 export function hasSetData(s: SetRow): boolean {
-  return s.reps !== null || s.kg !== null || !!s.skipped || !!s.assist
+  return s.reps !== null || s.kg !== null || !!s.skipped || !!s.assist || s.durationS != null
 }
 
+/** Seria zrobiona: powtórzenia albo czas (K7: plank, izometria — usterka 3 z researchu planów). */
 export function doneSets(sets: SetRow[]): SetRow[] {
-  return sets.filter((s) => s.reps !== null && s.reps > 0)
+  return sets.filter((s) => (s.reps !== null && s.reps > 0) || (s.reps === null && (s.durationS ?? 0) > 0))
 }
 
-/** Jedna seria: „5×107” · „8 (czerwona guma)” · „12”. */
+/** Seria na czas: „45 s” · „45 s × 10” (z obciążeniem). */
+function fmtTime_(s: SetRow): string {
+  return `${s.durationS} s${s.kg !== null ? ` × ${fmtNum(s.kg)}` : ''}`
+}
+
+/** Jedna seria: „5×107” · „8 (czerwona guma)” · „12” · „45 s”. */
 export function fmtSet(s: SetRow): string {
+  if (s.reps === null && s.durationS) return fmtTime_(s)
   if (s.kg !== null) return `${s.reps}×${fmtNum(s.kg)}`
   return s.assist ? `${s.reps} (${s.assist})` : `${s.reps}`
 }
@@ -44,6 +51,7 @@ export function fmtSet(s: SetRow): string {
 export function fmtSets(sets: SetRow[]): string {
   const done = doneSets(sets)
   if (!done.length) return ''
+  if (done.some((s) => s.reps === null)) return done.map(fmtSet).join(', ')
   const kgs = new Set(done.map((s) => s.kg))
   const assists = new Set(done.map((s) => s.assist ?? null))
   const reps = done.map((s) => s.reps).join('/')
@@ -273,7 +281,7 @@ export function entryValue(sets: SetRow[], measure: Measure, levels?: string[], 
     return ls.length ? Math.max(...ls) : null
   }
   if (measure === 'reps') return done.reduce((n, s) => n + (s.reps ?? 0), 0)
-  const withKg = done.filter((s) => s.kg !== null && s.kg > 0)
+  const withKg = done.filter((s) => s.kg !== null && s.kg > 0 && s.reps !== null)
   if (!withKg.length) return null
   if (measure === 'assistKg') return Math.min(...withKg.map((s) => s.kg!))
   return Math.round(Math.max(...withKg.map((s) => e1rm(s.reps!, s.kg!))) * 10) / 10
@@ -348,7 +356,7 @@ export function prescriptionLine(it: { sets?: number | null; reps?: string | nul
 export const AUTO_CLOSE_H = 4
 
 /** Pozycja planu potrzebna kratkom: liczba serii, przedział powtórzeń, obciążenie, reguła progresji. */
-export interface SlotPlan { sets?: number | null; reps?: string | null; load?: string | null; stepKg?: number | null; ladder?: string[] | null }
+export interface SlotPlan { sets?: number | null; reps?: string | null; load?: string | null; stepKg?: number | null; stepText?: string | null; ladder?: string[] | null }
 
 // ---------- progresja z planu (PROG-001: double progression po drabince; decyzja Pawła 26.12.2026, buglog #2/#6) ----------
 
@@ -378,29 +386,55 @@ export function ladderOf(item: SlotPlan | null | undefined): { sets: number; rep
   return Array.from({ length: r[1] - r[0] + 1 }, (_, i) => ({ sets: item.sets!, reps: r[0] + i }))
 }
 
-/** Ciężar roboczy: ten, na którym zrobiono najwięcej serii (remis → wyższy). Null = same powtórzenia. */
-export function workingKg(sets: SetRow[]): number | null {
+/**
+ * Ciężar roboczy: ten, na którym zrobiono najwięcej serii (remis → trudniejszy: wyższy, a przy odciążeniu niższy).
+ * Serie podejrzane (literówka) się nie liczą. Null = same powtórzenia.
+ */
+export function workingKg(sets: SetRow[], counterweight = false): number | null {
   const count = new Map<number, number>()
-  for (const s of doneSets(sets)) if (s.kg != null && s.flag !== 'suspect') count.set(s.kg, (count.get(s.kg) ?? 0) + 1)
+  for (const s of doneSets(sets)) if (s.kg != null && s.reps !== null && s.flag !== 'suspect') count.set(s.kg, (count.get(s.kg) ?? 0) + 1)
   let best: number | null = null
-  for (const [kg, n] of count) if (best === null || n > count.get(best)! || (n === count.get(best)! && kg > best)) best = kg
+  const harder = (a: number, b: number) => (counterweight ? a < b : a > b)
+  for (const [kg, n] of count) if (best === null || n > count.get(best)! || (n === count.get(best)! && harder(kg, best))) best = kg
   return best
 }
 
-/** Najwyższy zaliczony szczebel (1..n), 0 = poniżej pierwszego. Liczą się serie na ciężarze roboczym. */
-export function rungReached(ladder: { sets: number; reps: number }[], sets: SetRow[]): number {
-  const kg = workingKg(sets)
-  const reps = doneSets(sets).filter((s) => (s.kg ?? null) === kg).map((s) => s.reps!)
+/**
+ * Najwyższy zaliczony szczebel (1..n), 0 = poniżej pierwszego. Liczą się serie na ciężarze roboczym, bez podejrzanych
+ * (usterka 4). Szczeble liczone po kolei od dołu — niezaliczony szczebel zatrzymuje (usterka 5).
+ */
+export function rungReached(ladder: { sets: number; reps: number }[], sets: SetRow[], counterweight = false): number {
+  const kg = workingKg(sets, counterweight)
+  const reps = doneSets(sets).filter((s) => (s.kg ?? null) === kg && s.reps !== null && s.flag !== 'suspect').map((s) => s.reps!)
   let pos = 0
-  ladder.forEach((r, i) => { if (reps.filter((x) => x >= r.reps).length >= r.sets) pos = i + 1 })
+  for (const [i, r] of ladder.entries()) {
+    if (reps.filter((x) => x >= r.reps).length < r.sets) break
+    pos = i + 1
+  }
   return pos
 }
 
+/** Po tylu dniach bez ćwiczenia cel nie rośnie (status „przerwa”; P1 z researchu planów, jak `break_days` w starym silniku). */
+export const BREAK_DAYS = 21
+
+/** Pełne dni między dwiema datami ISO; null, gdy którejś brak (import bez daty). */
+export function daysBetween(fromIso: string | null | undefined, toIso: string | null | undefined): number | null {
+  if (!fromIso || !toIso) return null
+  const d = (new Date(toIso).getTime() - new Date(fromIso).getTime()) / 86_400_000
+  return Number.isFinite(d) ? Math.floor(d) : null
+}
+
+/** Kontekst celu: odciążenie (kg = pomoc maszyny), dni od podstawy celu, adnotacja (np. pominięty deload). */
+export interface TargetOpts { counterweight?: boolean; daysSince?: number | null; note?: string | null }
+
 export interface Target {
   reps: number
+  /** Liczba serii szczebla celu (kratki: nie mniej niż tyle — usterka 9). */
+  sets: number
   kg: number | null
-  /** start: bez historii · hold: ten sam ciężar, następny szczebel · progress: +skok, od pierwszego szczebla · top: góra bez skoku */
-  status: 'start' | 'hold' | 'progress' | 'top'
+  /** start: bez historii · hold: ten sam ciężar, następny szczebel · progress: +skok, od pierwszego szczebla · top: góra bez skoku
+   *  · break: przerwa dłuższa niż BREAK_DAYS — ostatni wynik, bez wzrostu */
+  status: 'start' | 'hold' | 'progress' | 'top' | 'break'
   why: string
 }
 
@@ -409,45 +443,57 @@ export interface Target {
  * na pierwszy szczebel; inaczej ten sam ciężar i następny szczebel. Bez historii: pierwszy szczebel i ciężar z planu.
  * Null, gdy plan nie zna serii i przedziału powtórzeń — wtedy kratki biorą wartości z ostatniej sesji.
  */
-export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null): Target | null {
+export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, opts: TargetOpts = {}): Target | null {
   const ladder = ladderOf(item)
   if (!ladder.length) return null
   const done = prev ? doneSets(prev) : []
   const planKg = loadKg(item?.load)
+  const cw = mode !== 'assist' && !!opts.counterweight
   const rung = (r: { sets: number; reps: number }) => `${r.sets}×${r.reps}`
+  const tail = opts.note ? ` (${opts.note})` : ''
+  const at_ = (kg: number | null) => (kg != null ? ` na ${fmtNum(kg)} kg${cw ? ' odciążenia' : ''}` : '')
   if (!done.length) {
-    return { reps: ladder[0].reps, kg: mode === 'assist' ? null : planKg, status: 'start', why: `pierwszy raz: ${rung(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}` }
+    return { reps: ladder[0].reps, sets: ladder[0].sets, kg: mode === 'assist' ? null : planKg, status: 'start', why: `pierwszy raz: ${rung(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}${tail}` }
   }
-  const kg = mode === 'assist' ? null : workingKg(done)
-  const pos = rungReached(ladder, done)
-  const at = kg != null ? ` na ${fmtNum(kg)} kg` : ''
+  const kg = mode === 'assist' ? null : workingKg(done, cw)
+  const pos = rungReached(ladder, done, cw)
+  const at = at_(kg)
   const last = pos ? `zaliczone ${rung(ladder[pos - 1])}` : `poniżej ${rung(ladder[0])}`
+  if (opts.daysSince != null && opts.daysSince > BREAK_DAYS) {
+    const r = ladder[Math.max(pos - 1, 0)]
+    return { reps: r.reps, sets: r.sets, kg, status: 'break', why: `przerwa ${opts.daysSince} dni — bez wzrostu: ${rung(r)}${at} jak ostatnio${tail}` }
+  }
   if (pos === ladder.length) {
     if (kg != null && item?.stepKg) {
-      return { reps: ladder[0].reps, kg: kg + item.stepKg, status: 'progress', why: `${last}${at} — góra drabinki → +${fmtNum(item.stepKg)} kg, od ${rung(ladder[0])}` }
+      // E7: przy odciążeniu postęp = mniej pomocy maszyny (usterka 1)
+      const next = cw ? Math.max(0, kg - item.stepKg) : kg + item.stepKg
+      const how = cw ? `−${fmtNum(item.stepKg)} kg odciążenia` : `+${fmtNum(item.stepKg)} kg`
+      return { reps: ladder[0].reps, sets: ladder[0].sets, kg: next, status: 'progress', why: `${last}${at} — góra drabinki → ${how}, od ${rung(ladder[0])}${tail}` }
     }
-    return { reps: ladder[ladder.length - 1].reps, kg, status: 'top', why: `${last}${at} — góra drabinki; ${kg != null ? 'wpisz skok w planie, żeby dokładać' : 'czas na trudniejszy wariant'}` }
+    const top = ladder[ladder.length - 1]
+    const hint = item?.stepText ? `następny krok z planu: ${item.stepText}` : kg != null ? 'wpisz skok w planie, żeby dokładać' : 'czas na trudniejszy wariant'
+    return { reps: top.reps, sets: top.sets, kg, status: 'top', why: `${last}${at} — góra drabinki; ${hint}${tail}` }
   }
-  return { reps: ladder[pos].reps, kg, status: 'hold', why: `${last}${at} → cel ${rung(ladder[pos])}` }
+  return { reps: ladder[pos].reps, sets: ladder[pos].sets, kg, status: 'hold', why: `${last}${at} → cel ${rung(ladder[pos])}${tail}` }
 }
 
 /**
  * T1 — znak wodny serii nr idx. Gdy plan zna serie i przedział (albo drabinkę), to cel na dziś z reguły progresji
  * (buglog #2). Bez tego: powtórzenia z tej samej serii ostatniej sesji, bez historii — dół przedziału z planu.
- * Ciężar: z planu (gdy to liczba), inaczej z ostatniej sesji. Guma: z planu, inaczej ostatnia użyta (T12).
+ * Ciężar: z planu (gdy to liczba), inaczej z ostatniej sesji. Guma: ostatnia użyta, bez historii — z planu (T12).
  * Null, gdy nie ma skąd wziąć powtórzeń — wtedy kratkę trzeba wpisać ręcznie.
  */
-export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, idx: number): SetRow | null {
+export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, idx: number, opts: TargetOpts = {}): SetRow | null {
   const done = prev ? doneSets(prev) : []
-  const lastAssist = item?.load?.trim() || done[done.length - 1]?.assist || null
-  const t = progressionTarget(mode, item, prev)
+  const lastAssist = done[done.length - 1]?.assist || item?.load?.trim() || null
+  const t = progressionTarget(mode, item, prev, opts)
   if (t) {
     if (mode === 'assist') return { reps: t.reps, kg: null, assist: lastAssist }
     return { reps: t.reps, kg: t.kg ?? loadKg(item?.load) }
   }
   const p = done[idx] ?? done[done.length - 1] ?? null
   const low = item?.reps ? Number(item.reps.match(/\d+/)?.[0] ?? NaN) : NaN
-  const reps = p?.reps ?? (Number.isFinite(low) && low > 0 ? low : null)
+  const reps = p ? p.reps : Number.isFinite(low) && low > 0 ? low : null
   if (reps == null) return null
   if (mode === 'assist') return { reps, kg: null, assist: lastAssist }
   return { reps, kg: loadKg(item?.load) ?? p?.kg ?? null }
@@ -469,15 +515,16 @@ export function needsKg(mode: QuickMode | undefined, wm: SetRow | null): boolean
   return (mode ?? 'weight') === 'weight' && !!wm && wm.kg == null
 }
 
-/** Ostatnio, seria po serii (buglog #3): „6 × 40 kg”, „8 · czerwona guma”, „12 powt.”. */
+/** Ostatnio, seria po serii (buglog #3): „6 × 40 kg”, „8 · czerwona guma”, „12 powt.”, „45 s”. */
 export function fmtSetLong(s: SetRow): string {
+  if (s.reps === null && s.durationS) return fmtTime_(s)
   if (s.kg !== null) return `${s.reps} × ${fmtNum(s.kg)} kg`
   return s.assist ? `${s.reps} · ${s.assist}` : `${s.reps} powt.`
 }
 
-/** Ile kratek: tyle serii, ile w planie (bez planu — jak ostatnio), nigdy mniej niż już wpisano. */
-export function slotCount(planned: number | null | undefined, prevDone: number, sets: SetRow[]): number {
-  return Math.max(planned ?? prevDone, sets.length, 1)
+/** Ile kratek: tyle serii, ile w planie (bez planu — jak ostatnio), nie mniej niż szczebel celu (usterka 9) ani niż już wpisano. */
+export function slotCount(planned: number | null | undefined, prevDone: number, sets: SetRow[], targetSets = 0): number {
+  return Math.max(planned ?? prevDone, targetSets, sets.length, 1)
 }
 
 export function sameSet(a: SetRow | null | undefined, b: SetRow | null | undefined): boolean {

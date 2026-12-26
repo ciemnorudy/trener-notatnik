@@ -4,12 +4,12 @@ import * as data from '../data'
 import { db, type Entry, type Exercise, type PlanItem, type SetRow } from '../db'
 import {
   AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtTime, incomplete, minutes,
-  fmtSetLong, needsKg, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg,
+  daysBetween, fmtSetLong, needsKg, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg,
 } from '../logic'
 import { ExerciseAdder } from './SetupParts'
 import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
 
-interface Row { entry: Entry; ex?: Exercise; prev?: Entry; item: PlanItem | null; alt: boolean; mainName?: string }
+interface Row { entry: Entry; ex?: Exercise; prev?: Entry; base?: Awaited<ReturnType<typeof data.targetBase>>; item: PlanItem | null; alt: boolean; mainName?: string }
 
 /** Przytrzymanie kratki (T15): ok. 0,45 s bez przesuwania palca. Zwykłe stuknięcie idzie dalej jako click. */
 function useLongPress(onLong: (key: string) => void) {
@@ -52,6 +52,7 @@ export default function SessionView({ id }: { id: string }) {
       const via = main ? undefined : items.find((i) => i.alternatives?.some((a) => a.exerciseId === entry.exerciseId))
       out.push({
         entry, ex: exs.get(entry.exerciseId), prev: await data.previousEntry(entry.exerciseId, s.sortKey),
+        base: await data.targetBase(entry.exerciseId, s.sortKey),
         item: main ?? via ?? null, alt: !!via, mainName: via ? exs.get(via.exerciseId)?.name : undefined,
       })
     }
@@ -85,9 +86,12 @@ export default function SessionView({ id }: { id: string }) {
   const open = !session.endedAt
   const mode = (r: Row) => r.ex?.mode ?? 'weight'
   /** Znak wodny; w trybie kg × powt. bez ciężaru bierze kg z serii wpisanej dziś (B12). */
-  const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.alt ? null : r.item, r.prev?.sets ?? null, i), mode(r), r.entry.sets, i)
+  /** Cel liczony od podstawy (bez deloadu i wpisów tekstem), z odciążeniem i przerwą (P0/P1 z researchu planów). */
+  const toptsOf = (r: Row) => ({ counterweight: r.ex?.counterweight, daysSince: daysBetween(r.base?.startedAt, session.startedAt ?? new Date().toISOString()), note: data.skippedNote(r.base?.skipped) })
+  const targetOf = (r: Row) => (r.alt ? null : progressionTarget(mode(r), r.item, r.base?.entry.sets ?? null, toptsOf(r)))
+  const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.alt ? null : r.item, r.base?.entry.sets ?? null, i, toptsOf(r)), mode(r), r.entry.sets, i)
   const wmLabel = (r: Row, wm: SetRow) => (needsKg(mode(r), wm) ? `${wm.reps}×? kg` : fmtSet(wm))
-  const countOf = (r: Row) => slotCount(r.alt ? null : r.item?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets)
+  const countOf = (r: Row) => slotCount(r.alt ? null : r.item?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets, targetOf(r)?.sets ?? 0)
   const nameOf = (r: Row) => r.ex?.name ?? r.entry.nameSnapshot ?? r.entry.exerciseId
   const skippedEx = (e: Entry) => e.events.includes('Skip') && !doneSets(e.sets).length
 
@@ -226,7 +230,7 @@ export default function SessionView({ id }: { id: string }) {
         const sus = e.mode !== 'text' && e.sets.some((s) => s.flag === 'suspect')
         const plan = r.alt ? `w miejsce: ${r.mainName ?? '—'}` : planShort(r.item)
         const lastSets = r.prev ? (r.prev.mode === 'text' ? r.prev.text ?? '' : doneSets(r.prev.sets).map(fmtSetLong).join(' · ')) : ''
-        const target = open && !r.alt ? progressionTarget(mode(r), r.item, r.prev?.sets ?? null) : null
+        const target = open ? targetOf(r) : null
         const others = e.events.filter((x) => x !== 'Skip')
         return (
           <div key={e.id} className={`card ex ${sk ? 'skipped' : ''}`}>

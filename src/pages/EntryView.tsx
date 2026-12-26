@@ -5,22 +5,31 @@ import { db, type ExerciseMode, type SetRow } from '../db'
 import ProgressChart from '../chart'
 import {
   EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSetLong, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
-  pickMeasure, planShort, progressionTarget, progressPoints, sessionLabel, watermark,
+  daysBetween, pickMeasure, planShort, progressionTarget, progressPoints, sessionLabel, watermark,
 } from '../logic'
 import { BottomSheet, useToast, useWakeLock } from '../ui'
 import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
 import { modeShort } from '../setup'
 import { ModeSheet } from './SetupParts'
 
-interface Row { reps: string; kg: string; assist: string; skipped?: boolean }
+/** keep: pola serii bez własnego pola na ekranie (strona L/P, czas, notatka) — edycja ich nie kasuje (usterka 2). */
+interface Row { reps: string; kg: string; assist: string; skipped?: boolean; keep?: Pick<SetRow, 'side' | 'durationS' | 'note'> }
 
 const EMPTY: Row = { reps: '', kg: '', assist: '' }
-const toRow = (s: SetRow): Row => ({ reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg), assist: s.assist ?? '', skipped: s.skipped })
+const keepOf = (s: SetRow): Row['keep'] => {
+  const k: Row['keep'] = {}
+  if (s.side != null) k.side = s.side
+  if (s.durationS != null) k.durationS = s.durationS
+  if (s.note != null) k.note = s.note
+  return Object.keys(k).length ? k : undefined
+}
+const toRow = (s: SetRow): Row => ({ reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg), assist: s.assist ?? '', skipped: s.skipped, keep: keepOf(s) })
 /** Sposób zapisu z biblioteki decyduje, co trafia do serii (kontrakt trener.exercise/1, E4). */
-const toSet = (r: Row, mode: ExerciseMode): SetRow => r.skipped && !r.reps.trim() ? { reps: null, kg: null, skipped: true } : ({
+const toSet = (r: Row, mode: ExerciseMode): SetRow => r.skipped && !r.reps.trim() ? { reps: null, kg: null, skipped: true, ...r.keep, durationS: undefined } : ({
   reps: parseNum(r.reps),
   kg: mode === 'assist' ? null : parseNum(r.kg),
   assist: mode === 'assist' && r.assist.trim() ? r.assist.trim() : null,
+  ...r.keep,
 })
 
 /** Ekran ćwiczenia (P4): wykres, serie z „+/−”, pominięcie; rzadkie rzeczy zwinięte w „Więcej”. */
@@ -29,6 +38,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const session = useLiveQuery(() => db.sessions.get(sessionId), [sessionId])
   const exercise = useLiveQuery(async () => (entry ? db.exercises.get(entry.exerciseId) : undefined), [entry?.exerciseId])
   const prev = useLiveQuery(async () => (entry ? (await data.previousEntry(entry.exerciseId, entry.sortKey)) ?? null : undefined), [entry?.exerciseId, entry?.sortKey])
+  const tbase = useLiveQuery(async () => (entry ? (await data.targetBase(entry.exerciseId, entry.sortKey)) ?? null : undefined), [entry?.exerciseId, entry?.sortKey])
   const prevSession = useLiveQuery(async () => (prev ? db.sessions.get(prev.sessionId) : undefined), [prev?.sessionId])
   const history = useLiveQuery(async () => (entry ? (await data.exerciseHistory(entry.exerciseId)).filter((r) => r.session.sortKey <= entry.sortKey) : []), [entry?.exerciseId, entry?.sortKey])
   const variants = useLiveQuery(async () => {
@@ -67,20 +77,24 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   useWakeLock(!!session && !session.endedAt)
 
   useEffect(() => {
-    if (!entry || prev === undefined || slot === undefined || inited.current === entry.id) return
+    if (!entry || prev === undefined || tbase === undefined || slot === undefined || inited.current === entry.id) return
     inited.current = entry.id
-    const n = Math.max(entry.sets.length, slot?.alt ? 0 : planned?.sets ?? 0, planned ? 0 : prev ? doneSets(prev.sets).length : 0, 1)
+    // usterka 9: szczebel celu z większą liczbą serii niż „sets” w planie dostaje tyle kratek
+    const tSets = slot?.alt ? 0 : progressionTarget(exercise?.mode, planned, tbase?.entry.sets ?? null, { counterweight: exercise?.counterweight })?.sets ?? 0
+    const n = Math.max(entry.sets.length, slot?.alt ? 0 : planned?.sets ?? 0, tSets, planned ? 0 : prev ? doneSets(prev.sets).length : 0, 1)
     const r = entry.sets.map(toRow)
     while (r.length < n) r.push({ ...EMPTY })
     setRows(r)
     setNote(entry.note)
     setText(entry.text ?? '')
-  }, [entry, prev, slot, planned])
+  }, [entry, prev, tbase, slot, planned, exercise])
 
   if (!entry || !session || rows === null) return null
 
   const mode: ExerciseMode = exercise?.mode ?? 'weight'
-  const wm = (i: number) => watermark(mode, slot?.alt ? null : planned, prev?.sets ?? null, i)
+  const topts = { counterweight: exercise?.counterweight, daysSince: daysBetween(tbase?.startedAt, session.startedAt ?? new Date().toISOString()), note: data.skippedNote(tbase?.skipped) }
+  const baseSets = tbase?.entry.sets ?? null
+  const wm = (i: number) => watermark(mode, slot?.alt ? null : planned, baseSets, i, topts)
   const textMode = entry.mode === 'text'
   const skipped = entry.events.includes('Skip')
   const closed = !!session.endedAt
@@ -128,7 +142,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const measure = pickMeasure(rowsH, mode, exercise?.counterweight, exercise?.levels)
   const points = progressPoints(rowsH.slice(0, 8), measure, exercise?.levels)
   const lastLine = prev ? `${prevSession ? sessionLabel(prevSession) : 'ostatnio'}: ${prev.mode === 'text' ? prev.text ?? '' : doneSets(prev.sets).map(fmtSetLong).join(' · ')}` : 'pierwszy raz'
-  const target = !closed && !slot?.alt ? progressionTarget(mode, planned, prev?.sets ?? null) : null
+  const target = !closed && !slot?.alt ? progressionTarget(mode, planned, baseSets, topts) : null
   const planLine = slot?.alt ? `w miejsce: ${allNames?.get(planned!.exerciseId)?.name ?? '—'}` : planShort(planned)
   const allVariants = [...new Set([...(variants ?? []), ...(entry.variant ? [entry.variant] : [])])]
   const base = mode === 'weight' && !exercise?.counterweight ? maxBase(rowsH) : null

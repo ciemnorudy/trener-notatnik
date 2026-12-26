@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, useDatabase } from './db'
 import * as data from './data'
-import { AUTO_CLOSE_H, dayShort, fmtSetLong, incomplete, ladderOf, progressionTarget, rungReached, slotCount, watermark, workingKg } from './logic'
+import { AUTO_CLOSE_H, BREAK_DAYS, dayShort, daysBetween, doneSets, fmtSetLong, fmtSets, hasSetData, incomplete, ladderOf, progressionTarget, rungReached, slotCount, watermark, workingKg } from './logic'
 import { toContractSession } from './contract'
 
 let n = 0
@@ -26,10 +26,11 @@ describe('znak wodny (T1)', () => {
   it('bez historii i bez przedziału — brak znaku wodnego (wpis ręczny)', () => {
     expect(watermark('weight', { sets: 3, load: '60' }, null, 0)).toBeNull()
   })
-  it('guma: z planu, inaczej ostatnia użyta w ostatniej sesji (T12)', () => {
+  it('guma: ostatnia użyta w ostatniej sesji, bez historii — z planu (T12, usterka 8)', () => {
     const bands = [{ reps: 6, kg: null, assist: 'czarna' }, { reps: 6, kg: null, assist: 'czarna' }, { reps: 5, kg: null, assist: 'fioletowa' }]
     expect(watermark('assist', { sets: 3 }, bands, 0)).toEqual({ reps: 6, kg: null, assist: 'fioletowa' })
-    expect(watermark('assist', { sets: 3, load: 'czerwona' }, bands, 0)?.assist).toBe('czerwona')
+    expect(watermark('assist', { sets: 3, load: 'czerwona' }, bands, 0)?.assist).toBe('fioletowa')
+    expect(watermark('assist', { sets: 3, reps: '6', load: 'czerwona' }, null, 0)?.assist).toBe('czerwona')
   })
   it('liczba „62,5 kg” w planie jest ciężarem', () => {
     expect(watermark('weight', { reps: '8', load: '62,5 kg' }, null, 0)).toEqual({ reps: 8, kg: 62.5 })
@@ -231,5 +232,103 @@ describe('buglog 26.12: koniec sesji, przywrócenie z planu, rozdzielenie ćwicz
     const [ec] = await data.sessionEntries(c.id)
     expect(ec.variant).toBeNull()
     expect((await data.previousEntry(lat.id, c.sortKey))!.sets[0]).toMatchObject({ reps: 8, kg: 60 })
+  })
+})
+
+describe('usterki z researchu planów (P0) i deload/przerwa (P1)', () => {
+  const lat = { sets: 3, reps: '6–8', stepKg: 5 }
+  it('1: odciążenie — góra drabinki zmniejsza pomoc maszyny, nie zwiększa', () => {
+    const top = [{ reps: 8, kg: 40 }, { reps: 8, kg: 40 }, { reps: 8, kg: 40 }]
+    expect(progressionTarget('weight', lat, top, { counterweight: true })).toMatchObject({ reps: 6, kg: 35, status: 'progress' })
+    expect(progressionTarget('weight', lat, top, { counterweight: true })!.why).toContain('−5 kg odciążenia')
+    expect(progressionTarget('weight', lat, [{ reps: 8, kg: 3 }, { reps: 8, kg: 3 }, { reps: 8, kg: 3 }], { counterweight: true })!.kg).toBe(0)
+    expect(watermark('weight', lat, top, 0, { counterweight: true })).toEqual({ reps: 6, kg: 35 })
+    expect(progressionTarget('weight', lat, top)!.kg).toBe(45)            // zwykły ciężar bez zmian
+  })
+  it('1: odciążenie — przy remisie ciężarem roboczym jest mniejsza pomoc', () => {
+    expect(workingKg([{ reps: 8, kg: 40 }, { reps: 8, kg: 35 }], true)).toBe(35)
+    expect(workingKg([{ reps: 8, kg: 40 }, { reps: 8, kg: 35 }])).toBe(40)
+  })
+  it('3: seria tylko na czas jest zrobiona i ma opis', () => {
+    const plank = [{ reps: null, kg: null, durationS: 45 }, { reps: null, kg: null, durationS: 40 }]
+    expect(doneSets(plank)).toHaveLength(2)
+    expect(hasSetData(plank[0])).toBe(true)
+    expect(fmtSets(plank)).toBe('45 s, 40 s')
+    expect(fmtSetLong({ reps: null, kg: 10, durationS: 30 })).toBe('30 s × 10')
+    expect(doneSets([{ reps: null, kg: null, durationS: 0 }])).toHaveLength(0)
+  })
+  it('4: seria oznaczona jako literówka nie zalicza szczebla', () => {
+    const sets = [{ reps: 8, kg: 40 }, { reps: 8, kg: 40 }, { reps: 80, kg: 40, flag: 'suspect' as const }]
+    expect(rungReached(ladderOf(lat), sets)).toBe(0)
+  })
+  it('5: szczeble liczone po kolei — niezaliczony zatrzymuje', () => {
+    const odd = ladderOf({ sets: 3, reps: '6–12', ladder: ['3x10', '2x6'] })
+    expect(rungReached(odd, [{ reps: 7, kg: 40 }, { reps: 7, kg: 40 }, { reps: 7, kg: 40 }])).toBe(0)
+  })
+  it('7: skok opisowy — na górze cel przypomina krok z planu', () => {
+    const top = [{ reps: 8, kg: null, assist: 'czerwona' }, { reps: 8, kg: null, assist: 'czerwona' }, { reps: 8, kg: null, assist: 'czerwona' }]
+    const t = progressionTarget('assist', { sets: 3, reps: '6–8', stepText: 'lżejsza guma' }, top)
+    expect(t).toMatchObject({ status: 'top', reps: 8 })
+    expect(t!.why).toContain('następny krok z planu: lżejsza guma')
+  })
+  it('9: szczebel z większą liczbą serii niż w planie dostaje tyle kratek', () => {
+    const plan = { sets: 3, reps: '8', ladder: ['3x8', '4x8'] }
+    const t = progressionTarget('weight', plan, [{ reps: 8, kg: 50 }, { reps: 8, kg: 50 }, { reps: 8, kg: 50 }])
+    expect(t).toMatchObject({ sets: 4, reps: 8, status: 'hold' })
+    expect(slotCount(3, 3, [], t!.sets)).toBe(4)
+  })
+  it('P1: przerwa dłuższa niż BREAK_DAYS — bez wzrostu, ostatni zaliczony szczebel', () => {
+    const top = [{ reps: 8, kg: 40 }, { reps: 8, kg: 40 }, { reps: 8, kg: 40 }]
+    expect(progressionTarget('weight', lat, top, { daysSince: BREAK_DAYS + 9 })).toMatchObject({ status: 'break', reps: 8, kg: 40 })
+    expect(progressionTarget('weight', lat, top, { daysSince: BREAK_DAYS })).toMatchObject({ status: 'progress' })
+    expect(progressionTarget('weight', lat, top, { daysSince: null })).toMatchObject({ status: 'progress' })   // import bez daty
+    expect(daysBetween('2026-12-01T10:00:00Z', '2026-12-26T09:00:00Z')).toBe(24)
+    expect(daysBetween(null, '2026-12-26T09:00:00Z')).toBeNull()
+  })
+})
+
+describe('podstawa celu (P1 deload, usterka 6)', () => {
+  async function setup() {
+    const ex = await data.ensureExercise('Wyciskanie')
+    const day = { ...data.newDay('Dzień A'), items: [{ exerciseId: ex.id, sets: 3, reps: '6–8', stepKg: 2.5 }] }
+    const plan = await data.savePlan('FBW', [day])
+    return { ex, plan, dayId: plan.days[0].id }
+  }
+  async function session(plan: Awaited<ReturnType<typeof setup>>['plan'], dayId: string, sets: { reps: number; kg: number }[], patch: Record<string, unknown> = {}) {
+    const s = await data.startSession(plan, dayId)
+    const e = (await data.sessionEntries(s.id))[0]
+    await data.updateEntry(e.id, { sets, ...patch })
+    await data.finishSession(s.id)
+    return { s, e }
+  }
+  it('sesja z „Deload” i wpis tekstem nie są podstawą celu; „poprzednio” dalej je pokazuje', async () => {
+    const { ex, plan, dayId } = await setup()
+    await session(plan, dayId, [{ reps: 8, kg: 60 }, { reps: 8, kg: 60 }, { reps: 8, kg: 60 }])
+    await session(plan, dayId, [{ reps: 5, kg: 40 }, { reps: 5, kg: 40 }], { events: ['Deload'] })
+    await session(plan, dayId, [{ reps: 3, kg: 30 }], { mode: 'text', text: 'coś innego' })
+    const now = await data.startSession(plan, dayId)
+    const base = await data.targetBase(ex.id, now.sortKey)
+    expect(base?.entry.sets[0]).toMatchObject({ reps: 8, kg: 60 })
+    expect(base?.skipped).toEqual(['wpis tekstem', 'deload'])
+    expect(data.skippedNote(base?.skipped)).toBe('pominięte: wpis tekstem, deload')
+    expect((await data.previousEntry(ex.id, now.sortKey))?.mode).toBe('text')
+    expect(progressionTarget('weight', plan.days[0].items[0], base!.entry.sets)).toMatchObject({ reps: 6, kg: 62.5, status: 'progress' })
+  })
+})
+
+describe('usterka 2: wpis wyniku nie kasuje strony, czasu ani notatki serii', () => {
+  it('setSlot zachowuje side, durationS i note', async () => {
+    const ex = await data.ensureExercise('Wykroki')
+    const plan = await data.savePlan('P', [{ ...data.newDay('A'), items: [{ exerciseId: ex.id, sets: 2 }] }])
+    const s = await data.startSession(plan, plan.days[0].id)
+    const e = (await data.sessionEntries(s.id))[0]
+    await data.updateEntry(e.id, { sets: [{ reps: 10, kg: 20, side: 'L', note: 'kolano ok' }, { reps: null, kg: null, durationS: 40, side: 'R' }] })
+    await data.setSlot(e.id, 0, { reps: 12, kg: 20 })
+    await data.setSlot(e.id, 1, { reps: 8, kg: null })
+    const sets = (await db.entries.get(e.id))!.sets
+    expect(sets[0]).toMatchObject({ reps: 12, kg: 20, side: 'L', note: 'kolano ok' })
+    expect(sets[1]).toMatchObject({ reps: 8, side: 'R', durationS: 40 })
+    await data.setSlot(e.id, 0, null)
+    expect((await db.entries.get(e.id))!.sets[0]).toMatchObject({ reps: null, side: 'L', note: 'kolano ok' })
   })
 })
