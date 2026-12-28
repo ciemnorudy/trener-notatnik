@@ -1,5 +1,5 @@
 import type { FailAction, PlanRuleDefault, Recipe } from '../db'
-import { BREAK_DAYS, fmtNum, ladderOf, parseRung, parseStages } from '../logic'
+import { BREAK_DAYS, fmtNum, ladderOf, parseRung, parseStages, repsWord } from '../logic'
 
 /**
  * Reguła progresji w planie (trener.program/4): rodzaje do wyboru w panelu progresji, krótka linijka pod ćwiczeniem
@@ -11,8 +11,8 @@ export type RuleKind = 'plan' | 'double' | 'together' | 'linear' | 'sum' | 'none
 /** Nazwy prostym językiem; `std` = standardowa nazwa metody, małym drukiem. */
 export const KINDS: Record<RuleKind, { name: string; desc: string; std?: string }> = {
   plan: { name: 'Jak w planie', desc: 'Reguła ustawiona dla całego planu.' },
-  double: { name: 'Powtórzenia, potem ciężar', desc: '+1 powtórzenie w najsłabszej serii; gdy wszystkie serie dojdą do góry — skok kg i powrót na dół.', std: 'podwójna progresja' },
-  together: { name: 'Powtórzenia razem, potem ciężar', desc: 'Wszystkie serie dostają +1 naraz: 3×4 → 3×5 → 3×6 → skok.', std: 'podwójna progresja, wariant „równo”' },
+  double: { name: 'Powtórzenia, potem ciężar', desc: 'Co trening +1 (albo więcej) powtórzeń w najsłabszej serii; gdy wszystkie serie dojdą do góry — skok kg i powrót na dół.', std: 'podwójna progresja' },
+  together: { name: 'Powtórzenia razem, potem ciężar', desc: 'Wszystkie serie rosną naraz, np. o 1: 3×4 → 3×5 → 3×6 → skok.', std: 'podwójna progresja, wariant „równo”' },
   linear: { name: 'Ciężar co trening', desc: 'Stałe serie i powtórzenia, +kg na każdym udanym treningu.', std: 'progresja liniowa' },
   sum: { name: 'Suma powtórzeń', desc: 'Cel to łączna liczba powtórzeń w dowolnym rozkładzie; gdy ją zrobisz — skok kg.', std: 'progresja objętości' },
   none: { name: 'Bez progresji', desc: 'Kratki pokazują ostatni trening.' },
@@ -21,16 +21,22 @@ export const KINDS: Record<RuleKind, { name: string; desc: string; std?: string 
   staged: { name: 'Schematy', desc: 'Schematy przy tym samym ciężarze (np. 5×3 → 6×2 → 10×1); porażka → następny schemat.', std: 'z pliku planu' },
 }
 
-/** Rodzaj reguły pozycji (albo reguły planu, gdy `inherit` = false). Zdanie „Własna” z ustawieniami gotowego rodzaju = ten rodzaj. */
+/** Rodzaj reguły pozycji (albo reguły planu, gdy `inherit` = false). „O ile powtórzeń” to pole gotowego rodzaju, więc zdanie „Własna” otwiera się jako ten rodzaj. */
 export function ruleKind(r: Pick<Recipe, 'ladder' | 'progression'>, inherit = true): RuleKind {
   if ((r.ladder ?? []).some((x) => parseRung(x))) return 'steps'
   const p = r.progression
   if (!p) return inherit ? 'plan' : 'double'
-  if (p.type === 'ladder') return (p.repStep ?? 1) !== 1 ? 'custom' : p.spread === 'all' ? 'together' : 'double'
+  if (p.type === 'ladder') return p.spread === 'all' ? 'together' : 'double'
   return p.type
 }
 
 const kg = (n: number | null | undefined) => `${fmtNum(n)} kg`
+
+/** „+N powt.” przy regule planu, gdy cel rośnie o więcej niż 1 (pusty tekst przy +1). */
+export function repStepNote(p: { type: string; repStep?: number | null } | null | undefined): string {
+  const n = p?.type === 'ladder' ? p.repStep ?? 1 : 1
+  return n !== 1 ? ` · +${n} powt.` : ''
+}
 
 /** Linijka pod ćwiczeniem w planie, np. „Powtórzenia, potem ciężar · skok 2,5 kg”. */
 export function ruleChip(it: Recipe, plan: PlanRuleDefault | null | undefined): { text: string; own: boolean } {
@@ -39,13 +45,14 @@ export function ruleChip(it: Recipe, plan: PlanRuleDefault | null | undefined): 
   const eff: Recipe = own ? it : { ...it, progression: plan?.progression ?? null, stepKg: it.stepKg ?? plan?.stepKg ?? null }
   const k = own ? kind : ruleKind(eff, false)
   const step = eff.stepKg != null ? `skok ${kg(eff.stepKg)}` : eff.stepText ? `skok: ${eff.stepText}` : 'bez skoku'
+  const n = eff.progression?.type === 'ladder' ? eff.progression.repStep ?? 1 : 1
   const detail =
     k === 'linear' ? (eff.stepKg != null ? `+${kg(eff.stepKg)} co trening` : 'bez skoku')
       : k === 'sum' ? `${eff.progression?.sumTarget ?? '?'} razem · ${step}`
         : k === 'none' ? ''
           : k === 'steps' ? `${(it.ladder ?? []).filter((x) => parseRung(x)).length} kroki · ${step}`
             : k === 'staged' ? `${parseStages(eff.progression?.stages).length} schematy`
-              : k === 'custom' ? `+${eff.progression?.repStep ?? 1} ${eff.progression?.spread === 'all' ? 'w każdej serii' : 'w najsłabszej'} · ${step}`
+              : (k === 'double' || k === 'together') && n !== 1 ? `+${n} powt. · ${step}`
                 : step
   const fail = eff.progression?.fail && eff.progression.fail.action.kind !== 'hold' ? ' · gdy nie wychodzi: ' + (eff.progression.fail.action.kind === 'minus_pct' ? `−${fmtNum(eff.progression.fail.action.pct)}%` : 'cofnij skok') : ''
   const name = own ? KINDS[k].name : `${KINDS[k === 'plan' ? 'double' : k].name} · jak w planie`
@@ -91,7 +98,7 @@ export function ruleLine(it: Recipe, counterweight = false): string {
   const range = it.reps ? it.reps.match(/(\d+)\s*[–—-]\s*(\d+)/) : null
   if (!own && it.sets && range) {
     const n = Math.max(1, p?.repStep ?? 1)
-    const add = n === 1 ? '1 powtórzenie' : `${n} powtórzenia`
+    const add = `${n} ${repsWord(n)}`
     const where = p?.spread === 'all' ? 'w każdej serii (od najsłabszej)' : 'w najsłabszej serii'
     const top = step ? `${step} i wracasz do ${range[1]} powtórzeń w każdej serii` : noStep
     return `Na każdym treningu dokładasz ${add} ${where}. Gdy wszystkie ${it.sets} serie dojdą do ${range[2]}: ${top}. ${tail}`

@@ -6,8 +6,8 @@ import addFormatsModule from 'ajv-formats'
 import { useDatabase, type SetRow } from './db'
 import * as data from './data'
 import { fromContractDays, fromContractDefault } from './contract'
-import { progressionTarget, rulePreview, withPlanRule, type SlotPlan } from './logic'
-import { ruleChip, ruleKind, ruleLine } from './pages/PlanRule'
+import { progressionTarget, repsWord, rulePreview, withPlanRule, type SlotPlan } from './logic'
+import { repStepNote, ruleChip, ruleKind, ruleLine } from './pages/PlanRule'
 
 /** Panel progresji (trener.program/4, decyzja Pawła 29.12): reguła planu, „Własna” (zdanie i kroki), podgląd. */
 
@@ -131,7 +131,8 @@ describe('nazwy i linijka reguły w planie', () => {
     expect(ruleKind({})).toBe('plan')
     expect(ruleKind({}, false)).toBe('double')
     expect(ruleKind({ progression: { type: 'ladder', spread: 'all' } })).toBe('together')
-    expect(ruleKind({ progression: { type: 'ladder', repStep: 2 } })).toBe('custom')
+    expect(ruleKind({ progression: { type: 'ladder', repStep: 2 } })).toBe('double')
+    expect(ruleKind({ progression: { type: 'ladder', repStep: 3, spread: 'all' } })).toBe('together')
     expect(ruleKind({ ladder: ['3x6', '3x8'] })).toBe('steps')
     expect(ruleKind({ progression: { type: 'linear' } })).toBe('linear')
   })
@@ -139,8 +140,17 @@ describe('nazwy i linijka reguły w planie', () => {
     const def = { progression: { type: 'linear' as const }, stepKg: 2.5 }
     expect(ruleChip({ sets: 3, reps: '5' }, def)).toEqual({ text: 'Ciężar co trening · jak w planie · +2,5 kg co trening', own: false })
     expect(ruleChip({ sets: 3, reps: '4–6', stepKg: 2.5, progression: { type: 'ladder' } }, def)).toEqual({ text: 'Powtórzenia, potem ciężar · skok 2,5 kg', own: true })
+    expect(ruleChip({ sets: 3, reps: '6–10', stepKg: 2.5, progression: { type: 'ladder', repStep: 2 } }, def).text).toBe('Powtórzenia, potem ciężar · +2 powt. · skok 2,5 kg')
+    expect(ruleChip({ sets: 3, reps: '6–10' }, { progression: { type: 'ladder', repStep: 3, spread: 'all' }, stepKg: 5 }).text).toBe('Powtórzenia razem, potem ciężar · jak w planie · +3 powt. · skok 5 kg')
     expect(ruleChip({ sets: 4, progression: { type: 'sum', sumTarget: 30, fail: { after: 2, action: { kind: 'back_to_prev' } } } }, null).text)
       .toBe('Suma powtórzeń · 30 razem · bez skoku · gdy nie wychodzi: cofnij skok')
+  })
+  it('odmiana i +N przy regule planu', () => {
+    expect([1, 2, 4, 5, 12, 22].map(repsWord)).toEqual(['powtórzenie', 'powtórzenia', 'powtórzenia', 'powtórzeń', 'powtórzeń', 'powtórzenia'])
+    expect(ruleLine({ sets: 3, reps: '6–10', stepKg: 2.5, progression: { type: 'ladder', repStep: 5 } })).toContain('dokładasz 5 powtórzeń w najsłabszej serii')
+    expect(repStepNote({ type: 'ladder', repStep: 3 })).toBe(' · +3 powt.')
+    expect(repStepNote({ type: 'ladder' })).toBe('')
+    expect(repStepNote({ type: 'linear', repStep: 3 })).toBe('')
   })
   it('zdanie reguły: Własna i „nic nie rób”', () => {
     expect(ruleLine({ sets: 3, reps: '4–6', stepKg: 2.5, progression: { type: 'ladder', repStep: 2, spread: 'all' } }))

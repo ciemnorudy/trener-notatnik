@@ -5,7 +5,7 @@ import type { Exercise, ExerciseMode, PlanDay, PlanItem, PlanRuleDefault, Recipe
 import { fmtDate, fmtNum, repsRange } from '../logic'
 import { go, useToast } from '../ui'
 import { ExerciseAdder } from './SetupParts'
-import { KINDS, ruleChip, ruleKind } from './PlanRule'
+import { KINDS, repStepNote, ruleChip, ruleKind } from './PlanRule'
 import { ProgressionSheet } from './ProgressionSheet'
 
 /** Niezapisane zmiany przeżywają przejście do innej zakładki (np. do biblioteki ćwiczeń). */
@@ -172,7 +172,7 @@ export default function PlanEdit({ id }: { id: string }) {
         <div className="lbl"><span>Progresja w tym planie<small> · dotyczy ćwiczeń z „Jak w planie”</small></span></div>
         <button type="button" className="rulechip" onClick={() => setSheet('plan')}>
           <b>{KINDS[ruleKind({ progression: rule?.progression ?? null }, false)].name}</b>
-          {rule?.stepKg != null && <> · skok {fmtNum(rule.stepKg)} kg</>} ›
+          {repStepNote(rule?.progression)}{rule?.stepKg != null && <> · skok {fmtNum(rule.stepKg)} kg</>} ›
         </button>
       </div>
       <p className="sub" style={{ margin: 0 }}>

@@ -30,6 +30,13 @@ export function hasSetData(s: SetRow): boolean {
   return s.reps !== null || s.kg !== null || !!s.skipped || !!s.assist || s.durationS != null
 }
 
+/** Odmiana: 1 powtórzenie, 2–4 powtórzenia, 5+ powtórzeń (12–14 też „powtórzeń”). */
+export function repsWord(n: number): string {
+  if (n === 1) return 'powtórzenie'
+  const d = n % 10, t = n % 100
+  return d >= 2 && d <= 4 && (t < 12 || t > 14) ? 'powtórzenia' : 'powtórzeń'
+}
+
 /** Seria zrobiona: powtórzenia albo czas (K7: plank, izometria — usterka 3 z researchu planów). */
 export function doneSets(sets: SetRow[]): SetRow[] {
   return sets.filter((s) => (s.reps !== null && s.reps > 0) || (s.reps === null && (s.durationS ?? 0) > 0))
@@ -614,7 +621,7 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
     }
     const add = Math.max(1, Math.round(pr?.repStep ?? 1))
     const weakest = Math.min(...ps.base)
-    const plus = add === 1 ? '+1 powtórzenie' : `+${add} powtórzenia`
+    const plus = `+${add} ${repsWord(add)}`
     if (pr?.spread === 'all') {
       // wszystkie serie naraz, od najsłabszej: 5,5,5 → 6,6,6; żadna seria nie spada poniżej tego, co zrobiła
       const level = Math.min(weakest + add, hi)

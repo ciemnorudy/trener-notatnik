@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { ExerciseMode, Progression, PlanRuleDefault, Recipe } from '../db'
-import { fmtNum, ladderOf, parseNum, parseRung, repsRange, rulePreview, withPlanRule } from '../logic'
+import { fmtNum, ladderOf, parseNum, parseRung, repsRange, repsWord, rulePreview, withPlanRule } from '../logic'
 import { BottomSheet } from '../ui'
-import { KINDS, ruleKind, ruleLine, type RuleKind } from './PlanRule'
+import { KINDS, repStepNote, ruleKind, ruleLine, type RuleKind } from './PlanRule'
 
 /**
  * Panel progresji (makieta docs/ux-progresja, decyzja Pawła 29.12): wysuwana karta z wyborem rodzaju reguły,
@@ -44,8 +44,11 @@ export function ProgressionSheet({ scope, title, value: it, planRule, mode = 'we
     const keep: Partial<Recipe> = isItem && kind === 'plan' && it.stepKg == null && !it.stepText && planRule?.stepKg != null ? { stepKg: planRule.stepKg } : {}
     const set = (progression: Progression, extra: Partial<Recipe> = { ladder: null }) => onChange({ ...keep, ...extra, progression })
     if (k === 'none') return set({ ...common, type: 'none' })    // reakcja na porażkę zostaje na powrót
-    if (k === 'double') return set({ ...common, type: 'ladder' })
-    if (k === 'together') return set({ ...common, type: 'ladder', spread: 'all' })
+    // „o ile powtórzeń” przechodzi między oboma rodzajami, a z „Jak w planie” bierze wartość planu (jak skok)
+    const from = isItem && kind === 'plan' ? planRule?.progression ?? null : p
+    const repStep = from?.type === 'ladder' ? from.repStep ?? null : null
+    if (k === 'double') return set({ ...common, type: 'ladder', repStep })
+    if (k === 'together') return set({ ...common, type: 'ladder', repStep, spread: 'all' })
     if (k === 'linear') return set({ ...common, type: 'linear', succNeeded: p?.type === 'linear' ? p.succNeeded ?? null : null })
     if (k === 'sum') {
       const r = repsRange(it.reps)
@@ -71,7 +74,7 @@ export function ProgressionSheet({ scope, title, value: it, planRule, mode = 'we
       <div className="kindcards" role="radiogroup" aria-label="Rodzaj progresji">
         {kinds.map((k) => {
           const on = shown === k || (k === 'custom' && shown === 'steps')
-          const desc = k === 'plan' ? `${KINDS[planKind].name}${planRule?.stepKg != null ? ` · skok ${fmtNum(planRule.stepKg)} kg` : ''}` : KINDS[k].desc
+          const desc = k === 'plan' ? `${KINDS[planKind].name}${repStepNote(planRule?.progression)}${planRule?.stepKg != null ? ` · skok ${fmtNum(planRule.stepKg)} kg` : ''}` : KINDS[k].desc
           return (
             <button key={k} type="button" role="radio" aria-checked={on} className={`kindcard ${on ? 'on' : ''}`} disabled={k === 'staged'}
               onClick={() => (on && k !== 'custom' ? undefined : pick(k))}>
@@ -88,6 +91,7 @@ export function ProgressionSheet({ scope, title, value: it, planRule, mode = 'we
           <div className="rulefields">
             {isItem && <Sets it={it} onChange={onChange} />}
             {isItem && <Range it={it} onChange={onChange} />}
+            {shown !== 'plan' && <RepStep p={p} setProg={setProg} />}
             <Step it={it} isItem={isItem} cw={cw} inherited={shown === 'plan' ? planRule?.stepKg ?? null : undefined} onChange={onChange} />
           </div>
         )}
@@ -179,6 +183,18 @@ function Range({ it, onChange }: { it: Recipe; onChange: Props['onChange'] }) {
   )
 }
 
+/** O ile powtórzeń rośnie cel na każdym treningu (kontrakt: rep_step 1–5, 1 = null). */
+function RepStep({ p, setProg }: { p: Progression | null; setProg: (x: Partial<Progression>) => void }) {
+  return (
+    <label className="lbl">co trening
+      <select className="field" value={p?.repStep ?? 1} aria-label="O ile powtórzeń co trening"
+        onChange={(e) => setProg({ repStep: Number(e.target.value) === 1 ? null : Number(e.target.value) })}>
+        {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>+{n}</option>)}
+      </select>
+    </label>
+  )
+}
+
 /** Skok: kg (albo opis kroku przy pozycji, np. „lżejsza guma”). Pusty przy „Jak w planie” = skok planu. */
 function Step({ it, isItem, cw, label = 'skok', inherited, onChange }: { it: Recipe; isItem: boolean; cw: boolean; label?: string; inherited?: number | null; onChange: Props['onChange'] }) {
   const cur = it.stepKg != null ? fmtNum(it.stepKg) : isItem ? it.stepText ?? '' : ''
@@ -249,7 +265,7 @@ function Sentence({ it, isItem, cw, onChange, setProg, onSteps }: { it: Recipe; 
     <div className="sentence">
       <p>Co trening dodaj{' '}
         <select className="field s" value={p?.repStep ?? 1} aria-label="O ile powtórzeń" onChange={(e) => setProg({ repStep: Number(e.target.value) === 1 ? null : Number(e.target.value) })}>
-          <option value={1}>1 powtórzenie</option><option value={2}>2 powtórzenia</option><option value={3}>3 powtórzenia</option>
+          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} {repsWord(n)}</option>)}
         </select>{' '}w{' '}
         <select className="field s" value={p?.spread ?? 'weakest'} aria-label="W której serii" onChange={(e) => setProg({ spread: e.target.value === 'all' ? 'all' : null })}>
           <option value="weakest">najsłabszej serii</option><option value="all">każdej serii</option>
