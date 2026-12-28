@@ -444,6 +444,8 @@ export interface Target {
   status: 'start' | 'hold' | 'progress' | 'top' | 'break' | 'fail' | 'stage'
   rule: 'ladder' | 'linear' | 'sum' | 'staged'
   why: string
+  /** Prosta progresja: cel osobno dla każdej serii, np. [6, 5, 5]. Brak = każda seria `reps`. */
+  perSet?: number[]
 }
 
 type Rung = { sets: number; reps: number }
@@ -503,7 +505,11 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
   const at_ = (kg: number | null) => (kg != null ? ` na ${fmtNum(kg)} kg${cw ? ' odciążenia' : ''}` : '')
   const hist = (opts.history ?? (prev ? [prev] : [])).map(ruleSets).filter((h) => doneSets(h).length)
   const planKg = loadKg(item?.load)
-  const T = (r: Rung, kg: number | null, status: Target['status'], why: string): Target => ({ reps: r.reps, sets: r.sets, kg, status, rule, why: why + tail })
+  const T = (r: Rung, kg: number | null, status: Target['status'], why: string, perSet?: number[]): Target =>
+    ({ reps: perSet ? Math.max(...perSet) : r.reps, sets: r.sets, kg, status, rule, why: why + tail, ...(perSet ? { perSet } : {}) })
+  // Prosta progresja (decyzja Pawła 28.12): przedział bez własnych szczebli → +1 powtórzenie na trening w jednej serii,
+  // skok dopiero gdy wszystkie serie dojdą do góry, potem dół przedziału.
+  const simple = type === 'ladder' && !(item?.ladder ?? []).some((x) => parseRung(x)) && !!range && !!item?.sets
 
   if (!hist.length) {
     return T(ladder[0], mode === 'assist' ? null : planKg, 'start', `pierwszy raz: ${rungTxt(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}`)
@@ -522,6 +528,11 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
 
   // przerwa: bez wzrostu (P1)
   const brk = pr?.breakDays ?? BREAK_DAYS
+  const ps = simple ? perSetOf(last, kg, item!.sets!, range!) : null
+  if (ps && opts.daysSince != null && opts.daysSince > brk) {
+    const base = ps.base.map((r) => Math.max(r, range![0]))
+    return T(ladder[0], kg, 'break', `przerwa ${opts.daysSince} dni — bez wzrostu: ${base.join(', ')}${at} jak ostatnio`, base)
+  }
   if (opts.daysSince != null && opts.daysSince > brk) {
     const r = type === 'staged' ? ladder[stageIdx] : ladder[Math.max(pos - 1, 0)]
     return T(r, kg, 'break', `przerwa ${opts.daysSince} dni — bez wzrostu: ${rungTxt(r)}${at} jak ostatnio`)
@@ -586,6 +597,26 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
     return T(per, kg, 'hold', `suma ${sum} z ${target}${at} → cel ${rungTxt(per)}`)
   }
 
+  if (ps) {
+    const [lo, hi] = range!
+    const was = `ostatnio ${ps.got.join(', ')}${at}`
+    if (ps.got.every((r) => r >= hi)) {
+      const low = Array(item!.sets!).fill(lo)
+      if (kg != null && step && !(cw && kg <= 0)) return T(ladder[0], up(kg), 'progress', `${was} — wszystkie serie na górze → ${how}, od ${low.join(', ')}`, low)
+      const hint = cw && kg != null && kg <= 0 ? 'bez odciążenia — czas na trudniejszy wariant'
+        : item?.stepText ? `następny krok z planu: ${item.stepText}` : kg != null ? 'wpisz skok w planie, żeby dokładać' : 'czas na trudniejszy wariant'
+      return T(ladder[ladder.length - 1], kg, 'top', `${was} — wszystkie serie na górze; ${hint}`, Array(item!.sets!).fill(hi))
+    }
+    if (ps.got.some((r) => r < lo)) {
+      const goal = ps.base.map((r) => Math.max(r, lo))
+      return T(ladder[0], kg, 'hold', `${was} → najpierw dół przedziału: ${goal.join(', ')}`, goal)
+    }
+    const goal = [...ps.base]
+    const i = goal.indexOf(Math.min(...goal))          // najsłabsza seria, od pierwszej: 5,5,5 → 6,5,5 → 6,6,5
+    goal[i] += 1
+    return T(ladder[0], kg, 'hold', `${was} → +1 powtórzenie w serii ${i + 1}: ${goal.join(', ')}`, goal)
+  }
+
   // ladder (PROG-001)
   const lastTxt = pos ? `zaliczone ${rungTxt(ladder[pos - 1])}` : `poniżej ${rungTxt(ladder[0])}`
   if (pos === ladder.length) {
@@ -594,6 +625,46 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
     return T(ladder[ladder.length - 1], kg, 'top', `${lastTxt}${at} — góra drabinki; ${hint}`)
   }
   return T(ladder[pos], kg, 'hold', `${lastTxt}${at} → cel ${rungTxt(ladder[pos])}`)
+}
+
+/**
+ * Podgląd prostej progresji w edytorze planu, liczony tym samym kodem co kratki na sali:
+ * od dołu przedziału do pierwszego skoku ciężaru, np. ["4, 4, 4", "5, 4, 4", …, "+2,5 kg: 4, 4, 4"]. Pusto = brak prostej reguły.
+ */
+export function progressionPreview(item: SlotPlan, counterweight = false, mode: QuickMode = 'weight'): string[] {
+  const r = repsRange(item.reps)
+  if (!r || !item.sets || (item.ladder ?? []).some((x) => parseRung(x)) || (item.progression && item.progression.type !== 'ladder')) return []
+  const plain: SlotPlan = { ...item, progression: null }
+  let reps: number[] = Array(item.sets).fill(r[0])
+  const out = [reps.join(', ')]
+  for (let i = 0; i < item.sets * (r[1] - r[0]) + 2; i++) {
+    const t = progressionTarget(mode, plain, reps.map((x) => ({ reps: x, kg: mode === 'weight' ? 100 : null })), { counterweight })
+    if (!t?.perSet) break
+    if (t.status === 'progress') { out.push(`${counterweight ? '−' : '+'}${fmtNum(item.stepKg)} kg: ${t.perSet.join(', ')}`); break }
+    if (t.status === 'top') { out.push(item.stepText ? `dalej: ${item.stepText}` : 'góra — bez skoku zostajesz'); break }
+    reps = t.perSet
+    out.push(reps.join(', '))
+  }
+  return out
+}
+
+/**
+ * Cel zapisany przy wpisie przychodzi z drugiego urządzenia bez `perSet` (kontrakt niesie jedną liczbę).
+ * Gdy cel policzony na miejscu jest tym samym celem (ta sama liczba, ciężar i status), bierze jego rozpisanie na serie.
+ */
+export function withPerSet<T extends Pick<Target, 'reps' | 'kg' | 'status'> & { perSet?: number[] }>(stored: T, calc: Target | null | undefined): T {
+  if (stored.perSet || !calc?.perSet) return stored
+  return calc.reps === stored.reps && calc.kg === stored.kg && calc.status === stored.status ? { ...stored, perSet: calc.perSet } : stored
+}
+
+/**
+ * Powtórzenia ostatniej sesji seria po serii (na ciężarze roboczym, bez podejrzanych), przycięte do `n` serii z planu.
+ * Brakująca seria = 0. `base` = przycięte do góry przedziału.
+ */
+function perSetOf(sets: SetRow[], kg: number | null, n: number, range: [number, number]): { got: number[]; base: number[] } {
+  const work = doneSets(sets).filter((s) => s.flag !== 'suspect' && (kg == null || (s.kg ?? null) === kg)).map((s) => s.reps ?? 0)
+  const got = Array.from({ length: n }, (_, i) => work[i] ?? 0)
+  return { got, base: got.map((r) => Math.min(r, range[1])) }
 }
 
 /**
@@ -608,8 +679,9 @@ export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, pr
   // cel już policzony (albo zapisany przy wpisie — P3) ma pierwszeństwo
   const t = 'target' in opts ? opts.target ?? null : progressionTarget(mode, item, prev, opts)
   if (t) {
-    if (mode === 'assist') return { reps: t.reps, kg: null, assist: lastAssist }
-    return { reps: t.reps, kg: t.kg ?? loadKg(item?.load) }
+    const reps = t.perSet?.[Math.min(idx, t.perSet.length - 1)] ?? t.reps
+    if (mode === 'assist') return { reps, kg: null, assist: lastAssist }
+    return { reps, kg: t.kg ?? loadKg(item?.load) }
   }
   const p = done[idx] ?? done[done.length - 1] ?? null
   const low = item?.reps ? Number(item.reps.match(/\d+/)?.[0] ?? NaN) : NaN

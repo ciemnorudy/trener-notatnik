@@ -4,7 +4,7 @@ import * as data from '../data'
 import { db, type Entry, type Exercise, type PlanItem, type Recipe, type SetRow } from '../db'
 import {
   AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtTime, incomplete, minutes,
-  daysBetween, fmtSetLong, needsKg, parseNum, planShort, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg, type Target,
+  daysBetween, fmtSetLong, needsKg, parseNum, planShort, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg, withPerSet, type Target,
 } from '../logic'
 import { ExerciseAdder } from './SetupParts'
 import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
@@ -95,7 +95,7 @@ export default function SessionView({ id }: { id: string }) {
   /** Cel liczony od podstawy (bez deloadu i wpisów tekstem), z odciążeniem i przerwą (P0/P1 z researchu planów). */
   const toptsOf = (r: Row) => ({ counterweight: r.ex?.counterweight, daysSince: daysBetween(r.base?.startedAt, session.startedAt ?? new Date().toISOString()), note: data.skippedNote(r.base?.skipped) })
   // P3: cel zapisany przy pierwszej serii ma pierwszeństwo przed liczonym
-  const targetOf = (r: Row): Target | null => (r.entry.target ? { ...r.entry.target } : r.calc)
+  const targetOf = (r: Row): Target | null => (r.entry.target ? withPerSet({ ...r.entry.target }, r.calc) : r.calc)
   const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.recipe, r.base?.entry.sets ?? null, i, { ...toptsOf(r), target: targetOf(r) }), mode(r), r.entry.sets, i)
   const wmLabel = (r: Row, wm: SetRow) => (needsKg(mode(r), wm) ? `${wm.reps}×? kg` : fmtSet(wm))
   const countOf = (r: Row) => slotCount(r.recipe?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets, targetOf(r)?.sets ?? 0)

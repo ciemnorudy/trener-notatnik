@@ -13,9 +13,10 @@ describe('znak wodny (T1)', () => {
     expect(watermark('weight', { sets: 3, load: '110' }, prev, 1)).toEqual({ reps: 4, kg: 110 })
   })
   it('z regułą w planie (buglog #2) — cel z progresji, nie ostatni wynik', () => {
-    // 5/4/4 × 107 przy 3 × 4–8: zaliczone 3×4 → dziś 3×5 na tym samym ciężarze (ciężar z historii, nie z pola planu)
+    // 5/4/4 × 107 przy 3 × 4–8: +1 powtórzenie w najsłabszej serii → 5, 5, 4 na tym samym ciężarze (ciężar z historii, nie z pola planu)
     expect(watermark('weight', { sets: 3, reps: '4–8', load: '110' }, prev, 1)).toEqual({ reps: 5, kg: 107 })
     expect(watermark('weight', { sets: 3, reps: '4–8' }, prev, 0)).toEqual({ reps: 5, kg: 107 })
+    expect(watermark('weight', { sets: 3, reps: '4–8' }, prev, 2)).toEqual({ reps: 4, kg: 107 })
   })
   it('seria ponad ostatnią sesję — jak ostatnia zrobiona', () => {
     expect(watermark('weight', { sets: 4, load: '110' }, prev, 3)).toEqual({ reps: 4, kg: 110 })
@@ -63,9 +64,9 @@ describe('progresja z planu (PROG-001, buglog #2 i #6)', () => {
     const top = [{ reps: 12, kg: 40 }, { reps: 12, kg: 40 }, { reps: 12, kg: 40 }]
     expect(progressionTarget('weight', { sets: 3, reps: '6–12' }, top)).toMatchObject({ reps: 12, kg: 40, status: 'top' })
   })
-  it('niezaliczona seria trzyma szczebel (12/12/10 przy 3 × 6–12: zaliczone 3×10 → cel 3×11, ten sam ciężar)', () => {
+  it('seria poniżej góry dostaje +1 (12/12/10 przy 3 × 6–12 → 12, 12, 11, ten sam ciężar)', () => {
     const almost = [{ reps: 12, kg: 40 }, { reps: 12, kg: 40 }, { reps: 10, kg: 40 }]
-    expect(progressionTarget('weight', lat, almost)).toMatchObject({ reps: 11, kg: 40, status: 'hold' })
+    expect(progressionTarget('weight', lat, almost)).toMatchObject({ perSet: [12, 12, 11], kg: 40, status: 'hold' })
   })
   it('pierwszy raz: pierwszy szczebel i ciężar z planu', () => {
     expect(progressionTarget('weight', { ...lat, load: '40' }, null)).toMatchObject({ reps: 6, kg: 40, status: 'start' })

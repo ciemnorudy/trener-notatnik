@@ -139,6 +139,8 @@ export interface EntryTarget {
   rule: 'ladder' | 'linear' | 'sum' | 'staged'
   why: string
   programRev?: number | null
+  /** Cel każdej serii (prosta progresja). Tylko lokalnie — kontrakt session/4 niesie `reps` i opis w `why`. */
+  perSet?: number[]
 }
 
 /** Ćwiczenie w sesji: serie + furtka (wariant, zdarzenia, notatka). */

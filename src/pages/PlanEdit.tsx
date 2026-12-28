@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import type { Exercise, ExerciseMode, PlanAlt, PlanDay, PlanItem } from '../db'
-import { fmtDate, fmtNum, heaviest, ladderOf, loadKg, lowerBound, parseNum, parseRung, repsRange } from '../logic'
-import { parseReps } from '../contract'
+import type { Exercise, ExerciseMode, PlanDay, PlanItem } from '../db'
+import { fmtDate, fmtNum, parseNum, progressionPreview, repsRange } from '../logic'
 import { go, useToast } from '../ui'
 import { ExerciseAdder } from './SetupParts'
-import { RuleEditor, ruleLine } from './PlanRule'
+import { ruleLine } from './PlanRule'
 
 /** Niezapisane zmiany przeżywają przejście do innej zakładki (np. do biblioteki ćwiczeń). */
 const drafts = new Map<string, { name: string; days: PlanDay[]; description: string }>()
@@ -50,18 +49,6 @@ export default function PlanEdit({ id }: { id: string }) {
     if (clean) drafts.delete(id)
     else drafts.set(id, { name, days, description })
   }, [name, days, description, plan, id])
-
-  /** „Ciężar teraz” (F3.6) dla ćwiczeń planu: najcięższa seria z ostatniej sesji. */
-  const ids = (days ?? []).flatMap((d) => d.items.map((i) => i.exerciseId)).join('|')
-  const lastKg = useLiveQuery(async () => {
-    const out = new Map<string, number>()
-    for (const exId of new Set(ids.split('|').filter(Boolean))) {
-      const prev = await data.previousEntry(exId, Number.MAX_SAFE_INTEGER)
-      const kg = prev ? heaviest(prev.sets) : null
-      if (kg != null) out.set(exId, kg)
-    }
-    return out
-  }, [ids], new Map<string, number>())
 
   if (days === null || plan === undefined) return null
   if (!isNew && !plan) return <div className="panel empty">Nie ma takiego planu. <a href="#/plan">Wróć do planów</a></div>
@@ -203,11 +190,21 @@ export default function PlanEdit({ id }: { id: string }) {
                 it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText && `skok: ${it.stepText}`,
                 it.variant, it.note, it.alternatives?.length && `alt.: ${it.alternatives.map((a) => exName(a.exerciseId)).join(', ')}`].filter(Boolean).join(' · ')
               const ex = exercises?.get(it.exerciseId)
-              const kgMode = (ex?.mode ?? 'weight') === 'weight' && !ex?.counterweight
-              const top = parseReps(it.reps).max
-              const nowKg = loadKg(it.load) ?? lastKg.get(it.exerciseId) ?? null
-              const lb = kgMode && (it.progression?.type ?? 'ladder') === 'ladder' ? lowerBound(top, nowKg, it.stepKg ?? null) : null
+              const cw = !!ex?.counterweight
+              const range = repsRange(it.reps)
+              // pola od/do czytają zapis wprost (także niepełny „–6” albo „8–6”), żeby dało się zmieniać przedział po kolei
+              const parts = (it.reps ?? '').match(/^\s*(\d*)\s*[–—-]\s*(\d*)\s*$/)
+              const [repsLo, repsHi] = parts ? [parts[1], parts[2]] : /^\s*\d+\s*$/.test(it.reps ?? '') ? [it.reps!.trim(), it.reps!.trim()] : ['', '']
+              const setRange = (lo: string, hi: string) => {
+                const a = lo.replace(/\D/g, ''), b = hi.replace(/\D/g, '')
+                updItem(di, ii, { reps: a || b ? `${a}–${b}` : null })
+              }
+              const preview = progressionPreview(it, cw, ex?.mode)
               const step = it.stepKg != null ? fmtNum(it.stepKg) : it.stepText ?? ''
+              // ustawienia spoza prostej progresji (z wcześniejszej wersji edytora albo z pliku) — widoczne, do usunięcia jednym przyciskiem
+              const old = [it.progression && 'reguła progresji', it.ladder?.length && `szczeble ${it.ladder.join(', ')}`, it.role && `rola „${it.role}”`,
+                it.rir && `RIR ${it.rir}`, (it.alternatives ?? []).some((a) => a.sets != null || a.reps || a.stepKg != null || a.stepText || a.progression) && 'recepta alternatywy',
+              ].filter((x): x is string => !!x)
               return (
                 <div key={key} className={`itemrow ${more ? 'open' : ''}`}>
                   <button className="exname" onClick={() => setOpen(more ? null : key)} aria-expanded={more}>
@@ -225,10 +222,38 @@ export default function PlanEdit({ id }: { id: string }) {
                   <button className="btn small ghost morebtn" aria-expanded={more} onClick={() => setOpen(more ? null : key)}>{more ? 'Zwiń' : 'Więcej'}</button>
                   {more && (
                     <div className="itemmore">
-                      <label className="lbl">Wariant<input className="field" placeholder="np. Smith, z pasem" value={it.variant ?? ''}
-                        onChange={(e) => updItem(di, ii, { variant: e.target.value || null })} /></label>
+                      {/* Prosta progresja (Paweł 28.12): serie, przedział i skok — nic więcej; podgląd liczy ten sam kod co kratki na sali */}
+                      <div className="lbl wide"><span>Progresja<small> · +1 powtórzenie na trening, skok gdy wszystkie serie dojdą do góry</small></span></div>
+                      <label className="lbl">Serie<input className="field" inputMode="numeric" placeholder="np. 3" value={it.sets ?? ''}
+                        onChange={(e) => updItem(di, ii, { sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} /></label>
+                      <label className="lbl">Powtórzenia od<input className="field" inputMode="numeric" placeholder="np. 4" value={repsLo}
+                        onChange={(e) => setRange(e.target.value, repsHi)} /></label>
+                      <label className="lbl">do<input className="field" inputMode="numeric" placeholder="np. 6" value={repsHi}
+                        onChange={(e) => setRange(repsLo, e.target.value)} /></label>
+                      <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder={cw ? 'kg mniej odciążenia, np. 5' : 'kg, np. 2,5 — albo opis'} defaultValue={step}
+                        onBlur={(e) => {
+                          const t = e.target.value.trim(); const n = parseNum(t)
+                          updItem(di, ii, n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null })
+                        }} /></label>
+                      {it.reps && !range && <div className="lbl wide sub warn">{parts ? 'Uzupełnij od i do (od nie większe niż do) — inaczej podpowiedź na sali nie policzy celu.' : `Powtórzenia „${it.reps}” to tekst — podpowiedź na sali go nie użyje. Wpisz od i do.`}</div>}
+                      {preview.length > 0 && (
+                        <div className="lbl wide"><span>Podgląd<small> · tak podpowiedzą kratki na kolejnych treningach</small></span>
+                          <span>{preview.join(' → ')}</span>
+                        </div>
+                      )}
+                      {!preview.length && <div className="lbl wide sub">{ruleLine(it, cw)}</div>}
+                      {old.length > 0 && (
+                        <div className="callout wide">
+                          Ta pozycja ma ustawienia z wcześniejszej wersji: {old.join(', ')}. Na sali nadal działają i zmieniają podpowiedź.{' '}
+                          <button className="btn small" onClick={() => updItem(di, ii, { progression: null, ladder: null, role: null, rir: null,
+                            alternatives: (it.alternatives ?? []).map((a) => ({ exerciseId: a.exerciseId, variant: a.variant ?? null, note: a.note ?? null })) })}>
+                            Usuń je — zostaje prosta progresja</button>
+                        </div>
+                      )}
                       <label className="lbl wide">Notatka<input className="field" placeholder="np. pauza na dole, tempo 3-0-1" value={it.note ?? ''}
                         onChange={(e) => updItem(di, ii, { note: e.target.value || null })} /></label>
+                      <label className="lbl">Wariant<input className="field" placeholder="np. Smith, z pasem" value={it.variant ?? ''}
+                        onChange={(e) => updItem(di, ii, { variant: e.target.value || null })} /></label>
                       <div className="lbl wide"><span>Alternatywy<small> · inne ćwiczenia na to miejsce, każde z własnym ciężarem</small></span>
                         <div className="chips">
                           {(it.alternatives ?? []).map((a, ai) => (
@@ -238,67 +263,12 @@ export default function PlanEdit({ id }: { id: string }) {
                             </span>
                           ))}
                         </div>
-                        {(it.alternatives ?? []).map((a, ai) => {
-                          // P5: alternatywa może mieć własną receptę — wtedy na sali cel liczy się z niej; bez niej: jak ostatnio
-                          const updAlt = (patch: Partial<PlanAlt>) => updItem(di, ii, { alternatives: (it.alternatives ?? []).map((x, k) => (k === ai ? { ...x, ...patch } : x)) })
-                          const aStep = a.stepKg != null ? fmtNum(a.stepKg) : a.stepText ?? ''
-                          return (
-                            <div key={`r-${a.exerciseId}`} className="row" style={{ gap: 6, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-                              <small className="sub" style={{ minWidth: 120 }}>{exName(a.exerciseId)}:</small>
-                              <input className="field" inputMode="numeric" style={{ width: 64 }} placeholder="serie" aria-label={`Serie, ${exName(a.exerciseId)}`} value={a.sets ?? ''}
-                                onChange={(e) => updAlt({ sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} />
-                              <input className="field" style={{ width: 90 }} placeholder="powt." aria-label={`Powtórzenia, ${exName(a.exerciseId)}`} value={a.reps ?? ''}
-                                onChange={(e) => updAlt({ reps: e.target.value || null })} />
-                              <input key={`as-${aStep}`} className="field" style={{ width: 110 }} placeholder="skok" aria-label={`Skok, ${exName(a.exerciseId)}`} defaultValue={aStep}
-                                onBlur={(e) => { const t = e.target.value.trim(); const n = parseNum(t); updAlt(n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null }) }} />
-                            </div>
-                          )
-                        })}
-                        {(it.alternatives ?? []).length > 0 && <small className="sub">Serie i powtórzenia alternatywy: opcjonalnie. Wpisane = na sali cel z nich; puste = kratki jak ostatnio.</small>}
                         <div className="row" style={{ gap: 8 }}>
                           <input className="field" list="plan-exercises" placeholder="+ alternatywa, np. Podciąganie na maszynie" value={altAdd}
                             onChange={(e) => setAltAdd(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addAlt(di, ii)} />
                           <button className="btn small" onClick={() => addAlt(di, ii)} disabled={!altAdd.trim()}>Dodaj</button>
                         </div>
                       </div>
-                      <details className="morebox wide" open={!!(it.rir || it.stepKg != null || it.stepText || it.ladder?.length || it.progression || it.role)}>
-                        <summary>Zaawansowane: reguła progresji, RIR, skok, szczeble, rola</summary>
-                        <div className="itemmore" style={{ marginTop: 8 }}>
-                      <label className="lbl">Rola<input className="field" list="plan-roles" placeholder="np. główne, lekki dzień" value={it.role ?? ''}
-                        onChange={(e) => updItem(di, ii, { role: e.target.value || null })} /></label>
-                      <datalist id="plan-roles">{['główne', 'pomocnicze', 'akcesoria', 'ciężki dzień', 'lekki dzień'].map((r) => <option key={r} value={r} />)}</datalist>
-                      <RuleEditor value={it.progression} toast={toast} onChange={(progression) => updItem(di, ii, { progression })} />
-                      <label className="lbl">RIR<input className="field" placeholder="np. 1–2" value={it.rir ?? ''}
-                        onChange={(e) => updItem(di, ii, { rir: e.target.value || null })} /></label>
-                      <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder="kg albo opis, np. 2,5 / lżejsza guma" defaultValue={step}
-                        onBlur={(e) => {
-                          const t = e.target.value.trim(); const n = parseNum(t)
-                          updItem(di, ii, n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null })
-                        }} /></label>
-                      <div className="lbl wide">
-                        {nowKg != null && <span className="sub">Ciężar teraz: {fmtNum(nowKg)} kg{loadKg(it.load) != null ? ' (z planu)' : ' (ostatnia sesja)'}</span>}
-                        {lb != null && top != null && (
-                          <span className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
-                            <span>Dół wg arkusza: <b>{lb}</b> <small className="sub">(góra {top}, {fmtNum(nowKg)} kg, skok {fmtNum(it.stepKg)} kg)</small></span>
-                            {parseReps(it.reps).min !== lb && <button className="btn small" onClick={() => updItem(di, ii, { reps: `${lb}–${top}` })}>Wstaw {lb}–{top}</button>}
-                          </span>
-                        )}
-                        {kgMode && (it.progression?.type ?? 'ladder') === 'ladder' && it.stepKg != null && top != null && lb == null && <span className="sub">Dół liczy się dla góry 3–12 i znanego ciężaru (obciążenie w planie albo ostatnia sesja).</span>}
-                      </div>
-                      {(it.progression?.type ?? 'ladder') === 'ladder' && <label className="lbl wide"><span>Szczeble progresji<small> · opcjonalnie; bez nich co jedno powtórzenie w przedziale</small></span>
-                        <input key={`ladder-${(it.ladder ?? []).join(',')}`} className="field"
-                          placeholder={ladderOf({ ...it, ladder: null }).map((x) => `${x.sets}x${x.reps}`).join(', ') || 'np. 3x6, 3x8, 3x10, 3x11, 3x12'}
-                          defaultValue={(it.ladder ?? []).join(', ')}
-                          onBlur={(e) => {
-                            const list = e.target.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean)
-                            const ok = list.filter((x) => parseRung(x))
-                            if (ok.length !== list.length) toast({ text: 'Szczebel zapisuj jako serie x powtórzenia, np. 3x8. Pominięto: ' + list.filter((x) => !parseRung(x)).join(', ') })
-                            updItem(di, ii, { ladder: ok.length ? ok.map((x) => x.toLowerCase().replace(/\s+/g, '').replace('×', 'x')) : null })
-                          }} /></label>}
-                      {it.reps && !repsRange(it.reps) && !(it.ladder ?? []).length && <div className="lbl wide sub warn">Przedział „{it.reps}” to tekst — podpowiedź na sali go nie użyje. Zapisz go jako np. 6–12.</div>}
-                      <div className="lbl wide sub">{ruleLine(it, !!exercises?.get(it.exerciseId)?.counterweight)}</div>
-                        </div>
-                      </details>
                       <div className="row wide" style={{ justifyContent: 'flex-start' }}>
                         <button className="btn small" onClick={() => moveItem(di, ii, -1)} disabled={ii === 0}>↑ wyżej</button>
                         <button className="btn small" onClick={() => moveItem(di, ii, 1)} disabled={ii === d.items.length - 1}>↓ niżej</button>

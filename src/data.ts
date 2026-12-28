@@ -652,7 +652,7 @@ export async function updateEntry(id: string, patch: EntryPatch, reason?: string
     const s0 = e0 ? await db.sessions.get(e0.sessionId) : undefined
     if (e0 && s0 && !s0.endedAt && s0.source === 'app' && e0.target === undefined && e0.mode !== 'text') {
       const t = await targetFor(e0, s0)
-      target = t ? { reps: t.reps, sets: t.sets, kg: t.kg, status: t.status, rule: t.rule, why: t.why, programRev: t.programRev ?? null } : null
+      target = t ? { reps: t.reps, sets: t.sets, kg: t.kg, status: t.status, rule: t.rule, why: t.why, programRev: t.programRev ?? null, ...(t.perSet ? { perSet: t.perSet } : {}) } : null
     }
   }
   return db.transaction('rw', db.entries, db.sessions, db.changes, async () => {

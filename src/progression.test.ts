@@ -6,7 +6,7 @@ import addFormatsModule from 'ajv-formats'
 import { db, useDatabase, type Progression, type SetRow } from './db'
 import * as data from './data'
 import { fromContractDays, fromContractSession, toContractSession } from './contract'
-import { applyChecks, incomplete, parseStages, slotCount, progressionTarget, ruleSets, type SlotPlan } from './logic'
+import { applyChecks, incomplete, parseStages, slotCount, watermark, withPerSet, progressionPreview, progressionTarget, ruleSets, type SlotPlan } from './logic'
 
 const Ajv2020 = ((Ajv2020Module as unknown as { default?: unknown }).default ?? Ajv2020Module) as typeof Ajv2020Module
 const addFormats = ((addFormatsModule as unknown as { default?: unknown }).default ?? addFormatsModule) as typeof addFormatsModule
@@ -178,5 +178,52 @@ describe('warstwa danych i kontrakt (P3–P5)', () => {
     const cw = file.days.flatMap((d: { exercises: { name: string; counterweight?: boolean }[] }) => d.exercises).find((e: { counterweight?: boolean }) => e.counterweight)
     if (cw) expect(exs.find((e) => e.name === cw.name)?.counterweight).toBe(true)
     expect(r.plan.days.length).toBe(file.days.length)
+  })
+})
+
+describe('prosta progresja: +1 powtórzenie na trening, skok gdy wszystkie serie na górze (Paweł 28.12)', () => {
+  const sq: SlotPlan = { sets: 3, reps: '4–6', stepKg: 2.5 }
+  const goal = (prev: SetRow[]) => progressionTarget('weight', sq, prev)
+  it('5,5,5 → 6,5,5 → 6,6,5 → 6,6,6 → +2,5 kg i 4,4,4', () => {
+    expect(goal(S(80, 5, 5, 5))).toMatchObject({ perSet: [6, 5, 5], kg: 80, status: 'hold' })
+    expect(goal(S(80, 6, 5, 5))).toMatchObject({ perSet: [6, 6, 5], kg: 80 })
+    expect(goal(S(80, 6, 6, 5))).toMatchObject({ perSet: [6, 6, 6], kg: 80 })
+    expect(goal(S(80, 6, 6, 6))).toMatchObject({ perSet: [4, 4, 4], kg: 82.5, status: 'progress' })
+  })
+  it('kratki dostają cel swojej serii', () => {
+    expect([0, 1, 2].map((i) => watermark('weight', sq, S(80, 6, 5, 5), i)?.reps)).toEqual([6, 6, 5])
+  })
+  it('seria poniżej dołu: najpierw dół przedziału, bez dokładania; brakująca seria liczy się jak 0', () => {
+    expect(goal(S(82.5, 5, 4, 3))).toMatchObject({ perSet: [5, 4, 4], status: 'hold' })
+    expect(goal(S(82.5, 5, 5))).toMatchObject({ perSet: [5, 5, 4] })
+  })
+  it('więcej powtórzeń niż góra liczy się jak góra; przerwa: bez dokładania', () => {
+    expect(goal(S(80, 8, 5, 5))).toMatchObject({ perSet: [6, 6, 5] })
+    expect(progressionTarget('weight', sq, S(80, 5, 5, 5), { daysSince: 30 })).toMatchObject({ perSet: [5, 5, 5], status: 'break' })
+  })
+  it('własne szczeble w planie dalej działają po staremu', () => {
+    expect(progressionTarget('weight', { ...sq, ladder: ['3x4', '3x6'] }, S(80, 6, 5, 5))).toMatchObject({ reps: 6, sets: 3 })
+    expect(progressionTarget('weight', { ...sq, ladder: ['3x4', '3x6'] }, S(80, 6, 5, 5))?.perSet).toBeUndefined()
+  })
+})
+
+describe('podgląd prostej progresji w edytorze planu', () => {
+  it('od dołu przedziału do skoku, tym samym kodem co kratki', () => {
+    expect(progressionPreview({ sets: 2, reps: '4–6', stepKg: 2.5 })).toEqual(['4, 4', '5, 4', '5, 5', '6, 5', '6, 6', '+2,5 kg: 4, 4'])
+    expect(progressionPreview({ sets: 2, reps: '4–5', stepKg: 5 }, true)).toEqual(['4, 4', '5, 4', '5, 5', '−5 kg: 4, 4'])
+    expect(progressionPreview({ sets: 2, reps: '4–5', stepText: 'lżejsza guma' })).toEqual(['4, 4', '5, 4', '5, 5', 'dalej: lżejsza guma'])
+    expect(progressionPreview({ sets: 3, reps: '4–6', ladder: ['3x4', '3x6'] })).toEqual([])
+  })
+})
+
+describe('poprawki po przeglądzie (28.12)', () => {
+  it('cel z drugiego urządzenia bez rozpisania bierze perSet z celu liczonego na miejscu, gdy to ten sam cel', () => {
+    const calc = progressionTarget('weight', { sets: 3, reps: '4–6', stepKg: 2.5 }, S(80, 5, 5, 5))!
+    expect(withPerSet({ reps: 6, kg: 80, status: 'hold' as const }, calc).perSet).toEqual([6, 5, 5])
+    expect(withPerSet({ reps: 6, kg: 82.5, status: 'hold' as const }, calc).perSet).toBeUndefined()
+  })
+  it('podgląd dla ćwiczenia bez kg nie obiecuje skoku; odciążenie 0 kg kończy się na górze, bez pętli', () => {
+    expect(progressionPreview({ sets: 1, reps: '4–5', stepKg: 2.5 }, false, 'bodyweight').at(-1)).toBe('góra — bez skoku zostajesz')
+    expect(progressionTarget('weight', { sets: 2, reps: '4–5', stepKg: 5 }, S(0, 5, 5), { counterweight: true })).toMatchObject({ status: 'top', kg: 0 })
   })
 })

@@ -5,7 +5,7 @@ import { db, type ExerciseMode, type SetKind, type SetRow } from '../db'
 import ProgressChart from '../chart'
 import {
   EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSetLong, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
-  daysBetween, pickMeasure, planShort, progressPoints, sessionLabel, watermark, type Target,
+  daysBetween, pickMeasure, planShort, progressPoints, sessionLabel, watermark, withPerSet, type Target,
 } from '../logic'
 import { BottomSheet, useToast, useWakeLock } from '../ui'
 import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
@@ -108,7 +108,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const baseSets = tbase?.entry.sets ?? null
   const closed = !!session.endedAt
   // P3: cel zapisany przy pierwszej serii ma pierwszeństwo (nie zmienia się, gdy zmienisz plan w trakcie); po zamknięciu tylko zapisany
-  const target: Pick<Target, 'reps' | 'sets' | 'kg' | 'status' | 'why'> | null = entry.target ?? (closed ? null : tcalc ?? null)
+  const target: Pick<Target, 'reps' | 'sets' | 'kg' | 'status' | 'why'> | null = entry.target ? withPerSet(entry.target, tcalc) : (closed ? null : tcalc ?? null)
   const wm = (i: number) => watermark(mode, slot?.recipe ?? null, baseSets, i, { ...topts, target: target ? { ...target, rule: entry.target?.rule ?? tcalc?.rule ?? 'ladder' } : null })
   const detail = detailOn || entry.sets.some((x) => (x.kind && x.kind !== 'work') || x.rir != null)
   const textMode = entry.mode === 'text'

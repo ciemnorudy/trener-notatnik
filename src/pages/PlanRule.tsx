@@ -57,6 +57,12 @@ export function ruleLine(it: Recipe, counterweight = false): string {
     if (st.length < 2) return 'Schematy: podaj co najmniej dwa, np. 5x3+, 6x2+, 10x1+.'
     return `Schematy: ${st.map(r).join(' → ')}. Zaliczony schemat → ${step ?? noStep}, ten sam schemat. Niezaliczony → następny schemat na tym samym ciężarze; po ostatnim ${p?.onExhaust ? actText(p.onExhaust, counterweight) : 'zostajesz'}. ${tail}`
   }
+  const own = (it.ladder ?? []).length > 0
+  const range = it.reps ? it.reps.match(/(\d+)\s*[–—-]\s*(\d+)/) : null
+  if (!own && it.sets && range) {
+    const top = step ? `${step} i wracasz do ${range[1]} powtórzeń w każdej serii` : it.stepText ? `zostajesz, a podpowiedź przypomina krok z planu: ${it.stepText}` : 'zostajesz (wpisz skok, żeby dokładać)'
+    return `Na każdym treningu dokładasz 1 powtórzenie w najsłabszej serii. Gdy wszystkie ${it.sets} serie dojdą do ${range[2]}: ${top}.`
+  }
   const l = ladderOf(it)
   if (!l.length) return 'Podaj serie i przedział powtórzeń (np. 3 × 6–12) — wtedy na sali podpowiedź pokaże cel na dziś. Bez tego: jak ostatnio.'
   const steps = l.length > 6 ? `${r(l[0])} → ${r(l[1])} → … → ${r(l[l.length - 1])}` : l.map(r).join(' → ')
