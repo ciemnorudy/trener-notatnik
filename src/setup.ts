@@ -234,12 +234,12 @@ export function installKind(ua: string, standalone: boolean): InstallKind {
   return 'desktop'
 }
 
-/** Kod zaproszenia z adresu: #/konto?kod=ABC123 (wielkie litery jak w polu). */
-export function inviteFromHash(hash: string): string | null {
+/** Link „załóż konto”: #/konto?nowe otwiera od razu „Nowe konto”. Stare linki z kodem (#/konto?kod=…) działają tak samo. */
+export function signupFromHash(hash: string): boolean {
   const q = hash.split('?')[1]
-  if (!q) return null
-  const v = new URLSearchParams(q).get('kod')?.trim()
-  return v ? v.toUpperCase() : null
+  if (!q) return false
+  const p = new URLSearchParams(q)
+  return p.has('nowe') || p.has('kod')
 }
 
 export function passwordError(pass: string): string | null {

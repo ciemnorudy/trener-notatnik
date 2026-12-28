@@ -147,13 +147,13 @@ export async function signIn(email: string, password: string) {
   }
 }
 
-/** Zakładanie konta: serwer przyjmuje tylko z ważnym kodem zaproszenia (trigger w supabase/schema.sql). */
-export async function signUp(email: string, password: string, invite: string) {
+/** Zakładanie konta: otwarta rejestracja (e-mail + hasło), bez kodu zaproszenia. Dane chroni RLS (każde konto widzi swoje). */
+export async function signUp(email: string, password: string) {
   const sb = supabase()
   if (!sb) throw new Error('Synchronizacja nie jest skonfigurowana')
-  const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { invite: invite.trim().toUpperCase() } } })
+  const { data, error } = await sb.auth.signUp({ email: email.trim(), password })
   if (error) {
-    if (/database error saving new user/i.test(error.message)) throw new Error('Nieprawidłowy albo wykorzystany kod zaproszenia')
+    if (/database error saving new user/i.test(error.message)) throw new Error('Serwer nie przyjął nowego konta — spróbuj za chwilę')
     if (/already registered|already exists/i.test(error.message)) throw new Error('To konto już istnieje — zaloguj się')
     if (/password/i.test(error.message)) throw new Error('Hasło jest za słabe — użyj co najmniej 8 znaków')
     if (/rate limit/i.test(error.message)) throw new Error('Za dużo prób — spróbuj za kilka minut')

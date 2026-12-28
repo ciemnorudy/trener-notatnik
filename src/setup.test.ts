@@ -3,7 +3,7 @@ import { db, useDatabase, type Entry, type Exercise } from './db'
 import * as data from './data'
 import { needsKg, watermark, withTodayKg } from './logic'
 import {
-  applyDiffs, cleanReps, daysError, draftItems, foldName, inviteFromHash, installKind, newDraft, passwordError, phaseStatusFor,
+  applyDiffs, cleanReps, daysError, draftItems, foldName, signupFromHash, installKind, newDraft, passwordError, phaseStatusFor,
   importSummary, planGaps, repeatError, seriesWord, sessionPlanDiff, similarExercise, starterMatches,
 } from './setup'
 
@@ -168,8 +168,9 @@ describe('pozostałe', () => {
     expect(installKind('Mozilla/5.0 (iPhone) Instagram 300', false)).toBe('inapp')
     expect(installKind('Mozilla/5.0 (Windows NT 10.0) Chrome/130', false)).toBe('desktop')
     expect(installKind('anything', true)).toBe('installed')
-    expect(inviteFromHash('#/konto?kod=ab12cd')).toBe('AB12CD')
-    expect(inviteFromHash('#/konto')).toBeNull()
+    expect(signupFromHash('#/konto?nowe')).toBe(true)
+    expect(signupFromHash('#/konto?kod=ab12cd')).toBe(true)
+    expect(signupFromHash('#/konto')).toBe(false)
     expect(passwordError('krótkie')).toMatch(/8 znaków/)
     expect(passwordError('')).toBeNull()
     expect(repeatError('abcdefgh', 'abcdefgx')).toMatch(/różnią/)
