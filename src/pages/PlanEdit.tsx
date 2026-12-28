@@ -178,7 +178,7 @@ export default function PlanEdit({ id }: { id: string }) {
             {fieldErr?.at === d.id && <div className="fielderr" role="alert">{fieldErr.text}</div>}
             {d.items.length > 0 && (
               <>
-                <div className="itemrow head sub"><span>ćwiczenie</span><span>serie</span><span>powt.</span><span>kg</span><span /></div>
+                <div className="itemrow head sub"><span>ćwiczenie</span><span>serie</span><span>powt. od</span><span>do</span><span>kg</span><span /></div>
                 {d.items.some((i) => !i.load) && <small className="sub">kg: ciężar, od którego zaczynasz. Na sali podpowie pierwszą serię.</small>}
               </>
             )}
@@ -213,29 +213,25 @@ export default function PlanEdit({ id }: { id: string }) {
                   </button>
                   <input className="field" inputMode="numeric" placeholder="np. 3" value={it.sets ?? ''} aria-label="Serie"
                     onChange={(e) => updItem(di, ii, { sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} />
-                  <input className="field" placeholder="np. 8–10" value={it.reps ?? ''} aria-label="Powtórzenia"
-                    onChange={(e) => updItem(di, ii, { reps: e.target.value || null })} />
+                  <input className="field" inputMode="numeric" placeholder="4" value={repsLo} aria-label="Powtórzenia od (minimum)"
+                    aria-invalid={!!it.reps && !range} aria-describedby={it.reps && !range ? `warn-${key}` : undefined} onChange={(e) => setRange(e.target.value, repsHi)} />
+                  <input className="field" inputMode="numeric" placeholder="6" value={repsHi} aria-label="Powtórzenia do (maksimum)"
+                    aria-invalid={!!it.reps && !range} aria-describedby={it.reps && !range ? `warn-${key}` : undefined} onChange={(e) => setRange(repsLo, e.target.value)} />
                   {(ex?.mode ?? 'weight') === 'bodyweight' && !it.load ? <span className="sub" style={{ textAlign: 'center' }} title="masa ciała">—</span> : (
-                    <input className="field" inputMode={ex?.mode === 'assist' ? 'text' : 'decimal'} placeholder={ex?.mode === 'assist' ? 'guma' : 'np. 60'} value={it.load ?? ''}
+                    <input className="field" inputMode={ex?.mode === 'assist' ? 'text' : 'decimal'} placeholder={ex?.mode === 'assist' ? 'guma' : '60'} value={it.load ?? ''}
                       aria-label={ex?.mode === 'assist' ? 'Guma' : 'Ciężar startowy, kg'} onChange={(e) => updItem(di, ii, { load: e.target.value || null })} />
                   )}
                   <button className="btn small ghost morebtn" aria-expanded={more} onClick={() => setOpen(more ? null : key)}>{more ? 'Zwiń' : 'Więcej'}</button>
+                  {it.reps && !range && <div id={`warn-${key}`} className="sub warn rowwarn">{parts ? 'Uzupełnij od i do (od nie większe niż do) — inaczej podpowiedź na sali nie policzy celu.' : `Powtórzenia „${it.reps}” to tekst — podpowiedź na sali go nie użyje. Wpisz od i do.`}</div>}
                   {more && (
                     <div className="itemmore">
-                      {/* Prosta progresja (Paweł 28.12): serie, przedział i skok — nic więcej; podgląd liczy ten sam kod co kratki na sali */}
+                      {/* Prosta progresja (Paweł 28.12): serie i przedział od/do są w wierszu, tu tylko skok; podgląd liczy ten sam kod co kratki na sali */}
                       <div className="lbl wide"><span>Progresja<small> · +1 powtórzenie na trening, skok gdy wszystkie serie dojdą do góry</small></span></div>
-                      <label className="lbl">Serie<input className="field" inputMode="numeric" placeholder="np. 3" value={it.sets ?? ''}
-                        onChange={(e) => updItem(di, ii, { sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} /></label>
-                      <label className="lbl">Powtórzenia od<input className="field" inputMode="numeric" placeholder="np. 4" value={repsLo}
-                        onChange={(e) => setRange(e.target.value, repsHi)} /></label>
-                      <label className="lbl">do<input className="field" inputMode="numeric" placeholder="np. 6" value={repsHi}
-                        onChange={(e) => setRange(repsLo, e.target.value)} /></label>
                       <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder={cw ? 'kg mniej odciążenia, np. 5' : 'kg, np. 2,5 — albo opis'} defaultValue={step}
                         onBlur={(e) => {
                           const t = e.target.value.trim(); const n = parseNum(t)
                           updItem(di, ii, n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null })
                         }} /></label>
-                      {it.reps && !range && <div className="lbl wide sub warn">{parts ? 'Uzupełnij od i do (od nie większe niż do) — inaczej podpowiedź na sali nie policzy celu.' : `Powtórzenia „${it.reps}” to tekst — podpowiedź na sali go nie użyje. Wpisz od i do.`}</div>}
                       {preview.length > 0 && (
                         <div className="lbl wide"><span>Podgląd<small> · tak podpowiedzą kratki na kolejnych treningach</small></span>
                           <span>{preview.join(' → ')}</span>
