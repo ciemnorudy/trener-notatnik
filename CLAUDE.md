@@ -1,31 +1,34 @@
-# Trener — notatnik (nowa aplikacja)
+# Trener — notatnik: zasady aplikacji
 
-Ten folder to nowy produkt. Stary silnik (`../trener/`), skille i `../docs/` to tylko materiał źródłowy — nie dopasowuj aplikacji do nich.
+## Produkt
+**Notatnik, nie trener.** Zapis ma być szybki, swobodny i działać bez sieci.
+- **Cel na dziś** w kratkach pochodzi tylko z reguły zapisanej w planie. Liczy go kod, nie model AI. Bez reguły kratki pokazują ostatnią sesję.
+  Kratka nic nie zapisuje bez stuknięcia.
+- **Rozpiska dojścia do 1RM** (`src/onerm.ts`) tylko po świadomym otwarciu; nic nie zapisuje i nie wypełnia kratek.
+- **Nigdy:** inne podpowiedzi ciężarów, minutnik włączony domyślnie, wymuszone odklikiwanie serii, oceny, nieproszone powiadomienia.
+- Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
 
-Zasady produktu (discovery, `../docs/discovery.md`): **notatnik, nie trener**. Nigdy: podpowiedzi ciężarów, minutnik włączony domyślnie,
-odklikiwanie serii, oceny, nieproszone powiadomienia.
-Jedyny wyjątek: rozpiska dojścia do 1RM (T19, `src/onerm.ts`) — tylko po świadomym otwarciu, nic nie zapisuje i nie wypełnia kratek.
-Zmiana decyzji (Paweł, 26.12.2026, `../docs/buglog-review-2026-12-26.md` #2/#6): znak wodny kratek pokazuje cel na dziś
-z reguły progresji zapisanej w planie (serie, przedział, skok, szczeble — PROG-001, `logic.progressionTarget`).
-Liczy kod, nie model; bez reguły w planie kratki przepisują ostatnią sesję jak dotąd. Kratka nic nie zapisuje bez stuknięcia.
-Podstawa celu: `data.targetBase` — pomija wpisy z „Deload” i w trybie tekstowym; przy `counterweight` postęp = mniej kg;
-po przerwie > `BREAK_DAYS` (albo `break_days` z planu) cel nie rośnie (status `break`). Decyzja Pawła 26.12: `../docs/macierz-decyzje.md` („Propozycje z researchu planów”).
-Od `trener.program/3` reguła ma typ (`ladder` domyślny, `linear`, `sum`, `staged`, `none`), reakcję na porażkę i klucz historii; cel dla wpisu: `data.targetFor`
-(historia `data.targetHistory`, recepta alternatywy `data.slotFor`). Cel zapisuje się w `Entry.target` przy pierwszej serii roboczej i potem ma pierwszeństwo.
-Typ serii (`kind`) tylko w dzienniku: rozgrzewka i drop nie liczą się do celu, kompletu serii ani sygnału literówki.
-Wolny tekst (wariant, zdarzenia, notatka) to pełnoprawne dane.
+## Dane
+- Zapis do bazy wyłącznie przez `src/data.ts` (wyjątek: `src/sync.ts` wstawia to, co przyszło z serwera).
+- Nic nie jest nadpisywane bez śladu: plan = nowa wersja, usunięcie = `deletedAt`, a poprawka zakończonej sesji, decyzja w skrzynce
+  i zmiana planu mają wpis w `changes`.
+- Rekordy mają UUID i `updatedAt`. Każda zmiana sesji lub jej ćwiczeń podnosi `session.rev` przez `touchSession`.
+- Serwer tylko dopisuje rewizje (`supabase/schema.sql`), nigdy UPDATE ani DELETE. Reguły synchronizacji: `src/sync.ts`, połączenie: `src/remote.ts`.
+- **Na zewnątrz tylko kontrakt:** eksport i synchronizacja przez `src/contract.ts`, zgodnie z `../docs/contracts/*.schema.json`.
+  Zmiana kontraktu = nowa wersja schematu zaakceptowana przez właściciela, nie cicha zmiana mapowania.
+- `tools/*.json` to prywatne dane właściciela: nigdy do gita ani na publiczny hosting.
 
-Kod:
-- zapis do bazy wyłącznie przez `src/data.ts` (wyjątek: `src/sync.ts` wstawia to, co przyszło z serwera); poprawka zakończonej sesji / decyzja w skrzynce / zmiana planu → wpis w `changes`;
-  nic nie jest nadpisywane bez śladu (plan = nowa wersja, usunięcie = `deletedAt`);
-- rekordy z UUID i `updatedAt`; synchronizacja: `src/sync.ts` (reguły, testowane na serwerze w pamięci),
-  `src/remote.ts` (Supabase), serwer tylko dopisuje rewizje (`supabase/schema.sql`) — nigdy UPDATE/DELETE;
-- **na zewnątrz tylko kontrakt:** eksport/synchronizacja przez `src/contract.ts`, zgodnie z `../docs/contracts/*.schema.json`
-  (zaakceptowane przez właściciela); zmiana kontraktu = nowa wersja schematu, nie cicha zmiana mapowania;
-- każda zmiana sesji lub jej ćwiczeń podnosi `session.rev` (kontrakt K4) — przez `touchSession` w `data.ts`;
-- agent MCP (`mcp/`, `../docs/agent-mcp.md`): czyta dokumenty kontraktu, zapisuje tylko pomiary i fazy i tylko przez
-  `zaproponuj_*` → `zatwierdz`; liczby z funkcji `src/` (nie w modelu); budowanie `npm run mcp:build`;
-- przed zmianą i po niej: `npm test`, `npx tsc -p tsconfig.json`, `npm run build`;
-- `tools/historia.json` to prywatne dane właściciela — nigdy do gita ani do publicznego hostingu.
+## Progresja
+- Reguła planu (`trener.program/3`) ma typ (`ladder` domyślny, `linear`, `sum`, `staged`, `none`), reakcję na porażkę i klucz historii.
+  Liczenie: `logic.progressionTarget`; cel dla wpisu: `data.targetFor` (historia `data.targetHistory`, recepta alternatywy `data.slotFor`).
+- Podstawa celu `data.targetBase` pomija wpisy z „Deload” i w trybie tekstowym. Przy `counterweight` postęp = mniej kg.
+  Po przerwie dłuższej niż `BREAK_DAYS` (albo `break_days` z planu) cel nie rośnie (status `break`).
+- Cel zapisuje się w `Entry.target` przy pierwszej serii roboczej i potem ma pierwszeństwo.
+- Typ serii (`kind`) jest tylko w dzienniku: rozgrzewka i drop nie liczą się do celu, kompletu serii ani sygnału literówki.
 
-Pliki HTML/widoki tylko lokalnie — żadnych artefaktów Claude na tym koncie.
+## Kontrola
+- Przed zmianą i po niej: `npm test`, `npx tsc -p tsconfig.json`, `npm run build`.
+- Push na `main` publikuje aplikację na GitHub Pages: tylko za zgodą właściciela.
+- Agent MCP (`mcp/`): czyta dokumenty kontraktu, zapisuje tylko pomiary i fazy i tylko przez `zaproponuj_*` → `zatwierdz`.
+  Liczby z funkcji `src/`, nie z modelu. Budowanie: `npm run mcp:build`.
+- Widoki HTML tylko lokalnie, żadnych artefaktów Claude.

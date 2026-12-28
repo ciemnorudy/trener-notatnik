@@ -24,6 +24,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Bez testów sprawdzających schematy: te pliki nie są publiczne. Pełny zestaw biegnie na komputerze przed pushem.
+      - name: Testy (część niezależna od schematów danych)
+        run: npx vitest run $(grep -L 'docs/contracts' src/*.test.ts mcp/*.test.ts)
       - run: npm run build
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
