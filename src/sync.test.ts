@@ -483,7 +483,7 @@ describe('synchronizacja recepty (trener.program/2)', () => {
       { exerciseId: pull.id, sets: 2, reps: '8–12', rir: '1–2', stepKg: 2.5, alternatives: [{ exerciseId: alt.id, variant: null, note: null }] },
     ] }], undefined, null, 'Zasady bloku')
     await syncNow(srv.remote('u1'))
-    expect(srv.programs.map((r) => r.doc.schema)).toEqual(['trener.program/2'])
+    expect(srv.programs.map((r) => r.doc.schema)).toEqual(['trener.program/3'])
     dev.desk()
     await syncNow(srv.remote('u1'))
     const p = (await data.currentPlan())!

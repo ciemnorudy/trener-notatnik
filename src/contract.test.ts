@@ -153,7 +153,7 @@ describe('kontrakt trener.session/3 (S1, S6, S7, S8)', () => {
     const plans = new Map((await db.plans.toArray()).map((p) => [p.id, p]))
     const live = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
     expectValid(validSession, live)
-    expect([live.schema, live.status]).toEqual(['trener.session/3', 'active'])
+    expect([live.schema, live.status]).toEqual(['trener.session/4', 'active'])
     await data.deleteSession(s.id)
     const del = toContractSession((await db.sessions.get(s.id))!, await data.sessionEntries(s.id), names, plans, who)
     expectValid(validSession, del)

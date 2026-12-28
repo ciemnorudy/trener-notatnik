@@ -34,13 +34,13 @@ async function authorPlan() {
 }
 
 describe('przekazanie planu', () => {
-  it('plik to jeden dokument trener.program/2 z bieżącą wersją planu, zgodny ze schematem', async () => {
+  it('plik to jeden dokument trener.program/3 z bieżącą wersją planu, zgodny ze schematem', async () => {
     devices().author()
     const p = await authorPlan()
     const { name, doc } = await data.planFile(p.lineageId ?? p.id)
     expect(name).toBe('FBW')
     expect(validProgram(doc) ? [] : validProgram.errors).toEqual([])
-    expect(doc.schema).toBe('trener.program/2')
+    expect(doc.schema).toBe('trener.program/3')
     expect(doc.days.map((d) => d.label)).toEqual(['A', 'B'])
     expect(doc.days[0].exercises[0].prescription?.reps_min).toBe(6)
     expect(doc.description).toBe('Zasady: dokładaj po górze przedziału.')
@@ -91,7 +91,7 @@ describe('przekazanie planu', () => {
 
   it('czyta też trener.program/1; odrzuca inne pliki zrozumiałym komunikatem i niczego nie zapisuje', async () => {
     devices().friend()
-    const v1 = JSON.parse(readFileSync(fileURLToPath(new URL('../../docs/contracts/example-program.json', import.meta.url)), 'utf-8'))
+    const v1 = JSON.parse(readFileSync(fileURLToPath(new URL('../../docs/contracts/example-program-2.json', import.meta.url)), 'utf-8'))
     const old = { ...v1, schema: 'trener.program/1' }
     const r = await data.importPlanFile(old)
     expect(r.plan.days.length).toBe(v1.days.length)

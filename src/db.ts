@@ -20,22 +20,47 @@ export interface Exercise {
   rev?: number                   // rewizja do synchronizacji (brak = 1)
 }
 
-export interface PlanItem {
-  exerciseId: string
+/** Reakcja reguły (kontrakt trener.program/3: fail_action). */
+export interface FailAction {
+  kind: 'back_to_prev' | 'minus_pct' | 'next_stage' | 'hold'
+  pct?: number | null
+  roundKg?: number | null
+}
+
+/** Reguła progresji pozycji (trener.program/3, P2–P4). Brak = ladder bez reakcji na porażkę, historia per ćwiczenie, przerwa 21 dni. */
+export interface Progression {
+  type: 'ladder' | 'linear' | 'sum' | 'staged' | 'none'
+  succNeeded?: number | null
+  sumTarget?: number | null
+  stages?: string[] | null
+  onExhaust?: FailAction | null
+  fail?: { after: number; action: FailAction } | null
+  historyKey?: 'exercise' | 'variant' | 'slot'
+  breakDays?: number | null
+}
+
+/** Recepta: wspólna dla pozycji i alternatywy (P5). */
+export interface Recipe {
   sets?: number | null      // opis planu (nie podpowiedź na sali)
   reps?: string | null      // np. "6–12"
   load?: string | null      // obciążenie z planu, tekstem: "85", "fiolet"
-  variant?: string | null   // wariant domyślny z planu
-  note?: string | null
   rir?: string | null       // Q1: „1–2”
   stepKg?: number | null    // Q2: skok w kg…
   stepText?: string | null  // …albo opis progresji („lżejsza guma”)
   ladder?: string[] | null  // szczeble progresji, np. ["3x6", "3x8", "3x10"]; brak = co jedno powtórzenie w przedziale
+  progression?: Progression | null
+}
+
+export interface PlanItem extends Recipe {
+  exerciseId: string
+  variant?: string | null   // wariant domyślny z planu
+  note?: string | null
+  role?: string | null      // P4: rola pozycji („lekki”, „T1”) — osobna historia przy historyKey = slot
   alternatives?: PlanAlt[]  // Q3: inne ćwiczenia na to miejsce (↳)
 }
 
-/** Alternatywa pozycji planu: własne ćwiczenie, własny ciężar i historia. */
-export interface PlanAlt {
+/** Alternatywa pozycji planu: własne ćwiczenie, własny ciężar i historia; od trener.program/3 także własna recepta (P5). */
+export interface PlanAlt extends Recipe {
   exerciseId: string
   variant?: string | null
   note?: string | null
@@ -97,6 +122,23 @@ export interface SetRow {
   note?: string | null          // K10: notatka do serii
   /** T17: seria świadomie pominięta (bez wyniku: reps i kg null). W kontrakcie od trener.session/3 (S7). */
   skipped?: boolean
+  /** P6 (trener.session/4): typ serii; brak = robocza. */
+  kind?: SetKind
+  /** P6: zapas powtórzeń zadeklarowany po serii (0–10, co 0,5). */
+  rir?: number | null
+}
+
+export type SetKind = 'warmup' | 'work' | 'top' | 'backoff' | 'amrap' | 'drop'
+
+/** P3 (trener.session/4): cel na dziś zapisany przy pierwszej serii — co było zadane. */
+export interface EntryTarget {
+  reps: number
+  sets: number
+  kg: number | null
+  status: 'start' | 'hold' | 'progress' | 'top' | 'break' | 'fail' | 'stage'
+  rule: 'ladder' | 'linear' | 'sum' | 'staged'
+  why: string
+  programRev?: number | null
 }
 
 /** Ćwiczenie w sesji: serie + furtka (wariant, zdarzenia, notatka). */
@@ -118,6 +160,10 @@ export interface Entry {
   /** K8: furtka — surowy zapis zamiast serii. */
   mode?: 'sets' | 'text'
   text?: string | null
+  /** P4: rola pozycji planu w chwili sesji. */
+  role?: string | null
+  /** P3: cel na dziś zapisany przy pierwszej serii. */
+  target?: EntryTarget | null
   updatedAt: string
   deletedAt?: string | null
 }

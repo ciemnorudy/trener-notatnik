@@ -1,15 +1,19 @@
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import { db, type Entry, type Exercise, type PlanItem, type SetRow } from '../db'
+import { db, type Entry, type Exercise, type PlanItem, type Recipe, type SetRow } from '../db'
 import {
   AUTO_CLOSE_H, doneSets, eventLabel, exercisesN, fmtDate, fmtNum, fmtSet, fmtTime, incomplete, minutes,
-  daysBetween, fmtSetLong, needsKg, parseNum, planShort, progressionTarget, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg,
+  daysBetween, fmtSetLong, needsKg, parseNum, planShort, sameSet, sessionLabel, slotCount, suspectCount, watermark, withTodayKg, type Target,
 } from '../logic'
 import { ExerciseAdder } from './SetupParts'
 import { BottomSheet, go, useSetting, useToast, useWakeLock } from '../ui'
 
-interface Row { entry: Entry; ex?: Exercise; prev?: Entry; base?: Awaited<ReturnType<typeof data.targetBase>>; item: PlanItem | null; alt: boolean; mainName?: string }
+/** recipe: recepta, z której liczy się cel (pozycja albo alternatywa z własną receptą — P5); calc: cel z reguły (P2–P4). */
+interface Row {
+  entry: Entry; ex?: Exercise; prev?: Entry; base?: Awaited<ReturnType<typeof data.targetBase>>; item: PlanItem | null; alt: boolean; mainName?: string
+  recipe: Recipe | null; calc: Target | null
+}
 
 /** Przytrzymanie kratki (T15): ok. 0,45 s bez przesuwania palca. Zwykłe stuknięcie idzie dalej jako click. */
 function useLongPress(onLong: (key: string) => void) {
@@ -54,6 +58,8 @@ export default function SessionView({ id }: { id: string }) {
         entry, ex: exs.get(entry.exerciseId), prev: await data.previousEntry(entry.exerciseId, s.sortKey),
         base: await data.targetBase(entry.exerciseId, s.sortKey),
         item: main ?? via ?? null, alt: !!via, mainName: via ? exs.get(via.exerciseId)?.name : undefined,
+        recipe: (await data.slotFor(s, entry.exerciseId))?.recipe ?? null,
+        calc: s.endedAt ? null : await data.targetFor(entry, s),
       })
     }
     return out
@@ -88,10 +94,11 @@ export default function SessionView({ id }: { id: string }) {
   /** Znak wodny; w trybie kg × powt. bez ciężaru bierze kg z serii wpisanej dziś (B12). */
   /** Cel liczony od podstawy (bez deloadu i wpisów tekstem), z odciążeniem i przerwą (P0/P1 z researchu planów). */
   const toptsOf = (r: Row) => ({ counterweight: r.ex?.counterweight, daysSince: daysBetween(r.base?.startedAt, session.startedAt ?? new Date().toISOString()), note: data.skippedNote(r.base?.skipped) })
-  const targetOf = (r: Row) => (r.alt ? null : progressionTarget(mode(r), r.item, r.base?.entry.sets ?? null, toptsOf(r)))
-  const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.alt ? null : r.item, r.base?.entry.sets ?? null, i, toptsOf(r)), mode(r), r.entry.sets, i)
+  // P3: cel zapisany przy pierwszej serii ma pierwszeństwo przed liczonym
+  const targetOf = (r: Row): Target | null => (r.entry.target ? { ...r.entry.target } : r.calc)
+  const wmOf = (r: Row, i: number) => withTodayKg(watermark(mode(r), r.recipe, r.base?.entry.sets ?? null, i, { ...toptsOf(r), target: targetOf(r) }), mode(r), r.entry.sets, i)
   const wmLabel = (r: Row, wm: SetRow) => (needsKg(mode(r), wm) ? `${wm.reps}×? kg` : fmtSet(wm))
-  const countOf = (r: Row) => slotCount(r.alt ? null : r.item?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets, targetOf(r)?.sets ?? 0)
+  const countOf = (r: Row) => slotCount(r.recipe?.sets, r.prev ? doneSets(r.prev.sets).length : 0, r.entry.sets, targetOf(r)?.sets ?? 0)
   const nameOf = (r: Row) => r.ex?.name ?? r.entry.nameSnapshot ?? r.entry.exerciseId
   const skippedEx = (e: Entry) => e.events.includes('Skip') && !doneSets(e.sets).length
 
@@ -226,7 +233,7 @@ export default function SessionView({ id }: { id: string }) {
       {rows.map((r) => {
         const e = r.entry
         const sk = skippedEx(e)
-        const inc = !open && !r.alt ? incomplete(e, r.item?.sets) : null
+        const inc = !open && r.recipe ? incomplete(e, r.recipe.sets) : null
         const sus = e.mode !== 'text' && e.sets.some((s) => s.flag === 'suspect')
         const plan = r.alt ? `w miejsce: ${r.mainName ?? '—'}` : planShort(r.item)
         const lastSets = r.prev ? (r.prev.mode === 'text' ? r.prev.text ?? '' : doneSets(r.prev.sets).map(fmtSetLong).join(' · ')) : ''

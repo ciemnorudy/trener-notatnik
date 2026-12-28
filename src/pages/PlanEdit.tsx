@@ -1,29 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import type { Exercise, ExerciseMode, PlanDay, PlanItem } from '../db'
+import type { Exercise, ExerciseMode, PlanAlt, PlanDay, PlanItem } from '../db'
 import { fmtDate, fmtNum, heaviest, ladderOf, loadKg, lowerBound, parseNum, parseRung, repsRange } from '../logic'
 import { parseReps } from '../contract'
 import { go, useToast } from '../ui'
 import { ExerciseAdder } from './SetupParts'
+import { RuleEditor, ruleLine } from './PlanRule'
 
 /** Niezapisane zmiany przeżywają przejście do innej zakładki (np. do biblioteki ćwiczeń). */
 const drafts = new Map<string, { name: string; days: PlanDay[]; description: string }>()
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-/** Buglog #6: reguła progresji pozycji planu jednym zdaniem — to samo liczy znak wodny na sali (logic.progressionTarget). */
-function ruleLine(it: PlanItem, counterweight = false): string {
-  const l = ladderOf(it)
-  if (!l.length) return 'Podaj serie i przedział powtórzeń (np. 3 × 6–12) — wtedy na sali podpowiedź pokaże cel na dziś. Bez tego: jak ostatnio.'
-  const r = (x: { sets: number; reps: number }) => `${x.sets}×${x.reps}`
-  const steps = l.length > 6 ? `${r(l[0])} → ${r(l[1])} → … → ${r(l[l.length - 1])}` : l.map(r).join(' → ')
-  const up = it.stepKg != null
-    ? counterweight ? `zmniejszasz odciążenie o ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}` : `dokładasz ${fmtNum(it.stepKg)} kg i wracasz na ${r(l[0])}`
-    // usterka 7: skok opisowy zmieniasz sam — podpowiedź zostaje na górze i przypomina krok z planu
-    : it.stepText ? `zostajesz na górze, a podpowiedź przypomina krok z planu: ${it.stepText} (zmieniasz sam)` : 'zostajesz na górze (wpisz skok, żeby dokładać)'
-  return `Szczeble: ${steps}. Szczebel zaliczony = tyle serii na ciężarze roboczym, każda z co najmniej tyloma powtórzeniami. Po zaliczeniu ${r(l[l.length - 1])} ${up}.`
-}
-
 const nextLabel = (days: PlanDay[]) => [...LETTERS].find((l) => !days.some((d) => d.name.trim().toUpperCase() === l)) ?? `${days.length + 1}`
 
 export default function PlanEdit({ id }: { id: string }) {
@@ -210,14 +198,15 @@ export default function PlanEdit({ id }: { id: string }) {
             {d.items.map((it, ii) => {
               const key = `${d.id}:${ii}`
               const more = open === key
-              const extra = [it.rir && `RIR ${it.rir}`,
+              const RULE: Record<string, string> = { linear: 'liniowa', sum: 'suma', staged: 'schematy', none: 'bez reguły' }
+              const extra = [it.role && `rola: ${it.role}`, it.progression && RULE[it.progression.type], it.progression?.fail && 'reakcja na porażkę', it.rir && `RIR ${it.rir}`,
                 it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText && `skok: ${it.stepText}`,
                 it.variant, it.note, it.alternatives?.length && `alt.: ${it.alternatives.map((a) => exName(a.exerciseId)).join(', ')}`].filter(Boolean).join(' · ')
               const ex = exercises?.get(it.exerciseId)
               const kgMode = (ex?.mode ?? 'weight') === 'weight' && !ex?.counterweight
               const top = parseReps(it.reps).max
               const nowKg = loadKg(it.load) ?? lastKg.get(it.exerciseId) ?? null
-              const lb = kgMode ? lowerBound(top, nowKg, it.stepKg ?? null) : null
+              const lb = kgMode && (it.progression?.type ?? 'ladder') === 'ladder' ? lowerBound(top, nowKg, it.stepKg ?? null) : null
               const step = it.stepKg != null ? fmtNum(it.stepKg) : it.stepText ?? ''
               return (
                 <div key={key} className={`itemrow ${more ? 'open' : ''}`}>
@@ -249,15 +238,36 @@ export default function PlanEdit({ id }: { id: string }) {
                             </span>
                           ))}
                         </div>
+                        {(it.alternatives ?? []).map((a, ai) => {
+                          // P5: alternatywa może mieć własną receptę — wtedy na sali cel liczy się z niej; bez niej: jak ostatnio
+                          const updAlt = (patch: Partial<PlanAlt>) => updItem(di, ii, { alternatives: (it.alternatives ?? []).map((x, k) => (k === ai ? { ...x, ...patch } : x)) })
+                          const aStep = a.stepKg != null ? fmtNum(a.stepKg) : a.stepText ?? ''
+                          return (
+                            <div key={`r-${a.exerciseId}`} className="row" style={{ gap: 6, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+                              <small className="sub" style={{ minWidth: 120 }}>{exName(a.exerciseId)}:</small>
+                              <input className="field" inputMode="numeric" style={{ width: 64 }} placeholder="serie" aria-label={`Serie, ${exName(a.exerciseId)}`} value={a.sets ?? ''}
+                                onChange={(e) => updAlt({ sets: e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null })} />
+                              <input className="field" style={{ width: 90 }} placeholder="powt." aria-label={`Powtórzenia, ${exName(a.exerciseId)}`} value={a.reps ?? ''}
+                                onChange={(e) => updAlt({ reps: e.target.value || null })} />
+                              <input key={`as-${aStep}`} className="field" style={{ width: 110 }} placeholder="skok" aria-label={`Skok, ${exName(a.exerciseId)}`} defaultValue={aStep}
+                                onBlur={(e) => { const t = e.target.value.trim(); const n = parseNum(t); updAlt(n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null }) }} />
+                            </div>
+                          )
+                        })}
+                        {(it.alternatives ?? []).length > 0 && <small className="sub">Serie i powtórzenia alternatywy: opcjonalnie. Wpisane = na sali cel z nich; puste = kratki jak ostatnio.</small>}
                         <div className="row" style={{ gap: 8 }}>
                           <input className="field" list="plan-exercises" placeholder="+ alternatywa, np. Podciąganie na maszynie" value={altAdd}
                             onChange={(e) => setAltAdd(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addAlt(di, ii)} />
                           <button className="btn small" onClick={() => addAlt(di, ii)} disabled={!altAdd.trim()}>Dodaj</button>
                         </div>
                       </div>
-                      <details className="morebox wide" open={!!(it.rir || it.stepKg != null || it.stepText || it.ladder?.length)}>
-                        <summary>Zaawansowane: RIR, skok, szczeble</summary>
+                      <details className="morebox wide" open={!!(it.rir || it.stepKg != null || it.stepText || it.ladder?.length || it.progression || it.role)}>
+                        <summary>Zaawansowane: reguła progresji, RIR, skok, szczeble, rola</summary>
                         <div className="itemmore" style={{ marginTop: 8 }}>
+                      <label className="lbl">Rola<input className="field" list="plan-roles" placeholder="np. główne, lekki dzień" value={it.role ?? ''}
+                        onChange={(e) => updItem(di, ii, { role: e.target.value || null })} /></label>
+                      <datalist id="plan-roles">{['główne', 'pomocnicze', 'akcesoria', 'ciężki dzień', 'lekki dzień'].map((r) => <option key={r} value={r} />)}</datalist>
+                      <RuleEditor value={it.progression} toast={toast} onChange={(progression) => updItem(di, ii, { progression })} />
                       <label className="lbl">RIR<input className="field" placeholder="np. 1–2" value={it.rir ?? ''}
                         onChange={(e) => updItem(di, ii, { rir: e.target.value || null })} /></label>
                       <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder="kg albo opis, np. 2,5 / lżejsza guma" defaultValue={step}
@@ -273,9 +283,9 @@ export default function PlanEdit({ id }: { id: string }) {
                             {parseReps(it.reps).min !== lb && <button className="btn small" onClick={() => updItem(di, ii, { reps: `${lb}–${top}` })}>Wstaw {lb}–{top}</button>}
                           </span>
                         )}
-                        {kgMode && it.stepKg != null && top != null && lb == null && <span className="sub">Dół liczy się dla góry 3–12 i znanego ciężaru (obciążenie w planie albo ostatnia sesja).</span>}
+                        {kgMode && (it.progression?.type ?? 'ladder') === 'ladder' && it.stepKg != null && top != null && lb == null && <span className="sub">Dół liczy się dla góry 3–12 i znanego ciężaru (obciążenie w planie albo ostatnia sesja).</span>}
                       </div>
-                      <label className="lbl wide"><span>Szczeble progresji<small> · opcjonalnie; bez nich co jedno powtórzenie w przedziale</small></span>
+                      {(it.progression?.type ?? 'ladder') === 'ladder' && <label className="lbl wide"><span>Szczeble progresji<small> · opcjonalnie; bez nich co jedno powtórzenie w przedziale</small></span>
                         <input key={`ladder-${(it.ladder ?? []).join(',')}`} className="field"
                           placeholder={ladderOf({ ...it, ladder: null }).map((x) => `${x.sets}x${x.reps}`).join(', ') || 'np. 3x6, 3x8, 3x10, 3x11, 3x12'}
                           defaultValue={(it.ladder ?? []).join(', ')}
@@ -284,7 +294,7 @@ export default function PlanEdit({ id }: { id: string }) {
                             const ok = list.filter((x) => parseRung(x))
                             if (ok.length !== list.length) toast({ text: 'Szczebel zapisuj jako serie x powtórzenia, np. 3x8. Pominięto: ' + list.filter((x) => !parseRung(x)).join(', ') })
                             updItem(di, ii, { ladder: ok.length ? ok.map((x) => x.toLowerCase().replace(/\s+/g, '').replace('×', 'x')) : null })
-                          }} /></label>
+                          }} /></label>}
                       {it.reps && !repsRange(it.reps) && !(it.ladder ?? []).length && <div className="lbl wide sub warn">Przedział „{it.reps}” to tekst — podpowiedź na sali go nie użyje. Zapisz go jako np. 6–12.</div>}
                       <div className="lbl wide sub">{ruleLine(it, !!exercises?.get(it.exerciseId)?.counterweight)}</div>
                         </div>

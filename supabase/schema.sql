@@ -5,7 +5,7 @@
 -- Serwer trzyma WSZYSTKIE rewizje. Brak UPDATE i DELETE dla użytkowników: historia jest nienaruszalna.
 -- Izolacja kont (R5): każdy widzi i dopisuje wyłącznie własne wiersze (RLS).
 
--- ---------- sesje: trener.session/1–3 ----------
+-- ---------- sesje: trener.session/1–4 ----------
 create table if not exists public.session_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          uuid        not null,
@@ -15,17 +15,17 @@ create table if not exists public.session_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint session_doc_matches check (
-    doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3')
+    doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3', 'trener.session/4')
     and doc ->> 'id' = id::text
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists session_revisions_received on public.session_revisions (user_id, received_at);
--- migracja dla bazy założonej wcześniej (/2: iteracja 10, /3: pominięta seria; idempotentna)
+-- migracja dla bazy założonej wcześniej (/2: iteracja 10, /3: pominięta seria, /4: typ serii, RIR, rola, cel — 26.12; idempotentna)
 alter table public.session_revisions drop constraint if exists session_doc_matches;
 alter table public.session_revisions add constraint session_doc_matches check (
-  doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3')
+  doc ->> 'schema' in ('trener.session/1', 'trener.session/2', 'trener.session/3', 'trener.session/4')
   and doc ->> 'id' = id::text
   and (doc ->> 'rev')::int = rev
   and doc ->> 'user_id' = user_id::text
@@ -45,7 +45,7 @@ create or replace view public.session_latest with (security_invoker = true) as
   from public.session_revisions
   order by user_id, id, rev desc;
 
--- ---------- programy: trener.program/1 i /2 (iteracja 8) ----------
+-- ---------- programy: trener.program/1–3 (/3: reguła progresji, rola, recepta alternatywy — 26.12) ----------
 create table if not exists public.program_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          text        not null,
@@ -55,17 +55,17 @@ create table if not exists public.program_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint program_doc_matches check (
-    doc ->> 'schema' in ('trener.program/1', 'trener.program/2')
+    doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3')
     and doc ->> 'id' = id
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists program_revisions_received on public.program_revisions (user_id, received_at);
--- migracja /1 → /2 dla bazy założonej wcześniej (idempotentna)
+-- migracja /1 → /2 → /3 dla bazy założonej wcześniej (idempotentna)
 alter table public.program_revisions drop constraint if exists program_doc_matches;
 alter table public.program_revisions add constraint program_doc_matches check (
-  doc ->> 'schema' in ('trener.program/1', 'trener.program/2')
+  doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3')
   and doc ->> 'id' = id
   and (doc ->> 'rev')::int = rev
   and doc ->> 'user_id' = user_id::text
@@ -102,7 +102,7 @@ create table if not exists public.exercise_revisions (
     and doc ->> 'user_id' = user_id::text
   )
 );
--- migracja /1 → /2 dla bazy założonej wcześniej (idempotentna)
+-- migracja /1 → /2 → /3 dla bazy założonej wcześniej (idempotentna)
 alter table public.exercise_revisions drop constraint if exists exercise_doc_matches;
 alter table public.exercise_revisions add constraint exercise_doc_matches check (
   doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2', 'trener.exercise/3')

@@ -1,8 +1,8 @@
-import type { Entry, Exercise, Measurement, Phase, PhaseStatus, PhaseType, Plan, PlanDay, Session, SetRow } from './db'
+import type { Entry, EntryTarget, Exercise, FailAction, Measurement, Phase, PhaseStatus, PhaseType, Plan, PlanAlt, PlanDay, Progression, Recipe, Session, SetKind, SetRow } from './db'
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
- * (trener.session/3, trener.program/2; odczyt także starszych). Czyste funkcje, bez bazy.
+ * (trener.session/4, trener.program/3; odczyt także starszych). Czyste funkcje, bez bazy.
  * Model wewnętrzny aplikacji może się różnić; na zewnątrz wychodzi tylko to.
  */
 
@@ -20,6 +20,19 @@ export interface ContractSet {
   duration_s?: number | null
   note?: string | null
   skipped?: boolean            // /3: seria świadomie pominięta (S7); wtedy reps i kg null
+  kind?: SetKind               // /4: typ serii (P6); brak = work
+  rir?: number | null          // /4: zapas powtórzeń (P6)
+}
+
+/** /4: cel na dziś zapisany przy wpisie (P3). */
+export interface ContractTarget {
+  reps: number
+  sets: number
+  kg: number | null
+  status: EntryTarget['status']
+  rule: EntryTarget['rule']
+  why: string
+  program_rev?: number | null
 }
 
 export interface ContractExercise {
@@ -34,10 +47,12 @@ export interface ContractExercise {
   sets: ContractSet[]
   text: string | null
   note: string | null
+  role?: string | null             // /4: rola pozycji planu (P4)
+  target?: ContractTarget | null   // /4: cel na dziś (P3)
 }
 
 export interface ContractSession {
-  schema: 'trener.session/1' | 'trener.session/2' | 'trener.session/3'   // zapis: /3; odczyt: wszystkie (S6, S8)
+  schema: 'trener.session/1' | 'trener.session/2' | 'trener.session/3' | 'trener.session/4'   // zapis: /4; odczyt: wszystkie (S6, S8)
   id: string
   user_id: string
   rev: number
@@ -54,8 +69,34 @@ export interface ContractSession {
   import_ref: Record<string, unknown> | null
 }
 
+/** /3: reakcja reguły i reguła progresji (P2–P4). */
+export interface ContractFailAction { kind: FailAction['kind']; pct?: number | null; round_kg?: number | null }
+export interface ContractProgression {
+  type: Progression['type']
+  succ_needed?: number
+  sum_target?: number | null
+  stages?: string[]
+  on_exhaust?: ContractFailAction | null
+  fail?: { after: number; action: ContractFailAction } | null
+  history_key?: 'exercise' | 'variant' | 'slot'
+  break_days?: number | null
+}
+export interface ContractPrescription {
+  sets: number | null
+  reps_min: number | null
+  reps_max: number | null
+  ladder: string[]
+  load: string | null
+  text: string | null
+  rir?: string | null
+  step_kg?: number | null
+  step_text?: string | null
+  progression?: ContractProgression | null      // /3
+}
+type ContractMode = 'weight' | 'bodyweight' | 'assist' | null
+
 export interface ContractProgram {
-  schema: 'trener.program/1' | 'trener.program/2'   // zapis: /2; odczyt: oba (Q6)
+  schema: 'trener.program/1' | 'trener.program/2' | 'trener.program/3'   // zapis: /3; odczyt: wszystkie (Q6)
   id: string
   user_id: string
   rev: number
@@ -75,19 +116,15 @@ export interface ContractProgram {
       exercise_id: string | null
       name: string
       default_variant: string | null
-      prescription: {
-        sets: number | null
-        reps_min: number | null
-        reps_max: number | null
-        ladder: string[]
-        load: string | null
-        text: string | null
-        rir?: string | null
-        step_kg?: number | null
-        step_text?: string | null
-      } | null
+      prescription: ContractPrescription | null
       note: string | null
-      alternatives?: { exercise_id: string | null; name: string; default_variant?: string | null; note?: string | null }[]   // /2: wymagane
+      role?: string | null                       // /3 (P4)
+      exercise_mode?: ContractMode               // /3: sposób zapisu (usterka 10)
+      counterweight?: boolean | null             // /3
+      alternatives?: {
+        exercise_id: string | null; name: string; default_variant?: string | null; note?: string | null
+        prescription?: ContractPrescription | null; exercise_mode?: ContractMode; counterweight?: boolean | null   // /3 (P5)
+      }[]   // /2: wymagane
     }[]
   }[]
 }
@@ -115,6 +152,8 @@ function toSet(s: SetRow, order: number): ContractSet {
   if (s.side) out.side = s.side
   if (s.durationS != null) out.duration_s = s.durationS
   if (blank(s.note)) out.note = blank(s.note)
+  if (s.kind && s.kind !== 'work') out.kind = s.kind
+  if (s.rir != null) out.rir = s.rir
   return out   // flagi jakości nie należą do kontraktu (K13)
 }
 
@@ -145,6 +184,8 @@ export function toContractExercise(e: Entry, order: number, names: Map<string, E
     sets,
     text,                                   // K9: surowy zapis zostaje także przy rozpoznanych seriach
     note: entryNote(e),
+    role: blank(e.role),
+    target: e.target ? { reps: e.target.reps, sets: e.target.sets, kg: e.target.kg, status: e.target.status, rule: e.target.rule, why: e.target.why, program_rev: e.target.programRev ?? null } : null,
   }
 }
 
@@ -161,7 +202,7 @@ export function toContractSession(
   if (s.source !== 'app' && s.dateNote) importRef.date_note = s.dateNote
   if (s.source !== 'app') importRef.seq = s.sortKey               // kolejność historii bez dat
   return {
-    schema: 'trener.session/3',
+    schema: 'trener.session/4',
     id: s.id,
     user_id: who.userId,
     rev: s.rev ?? 1,
@@ -191,6 +232,51 @@ export function parseReps(reps: string | null | undefined): { min: number | null
 }
 
 /** Wersje planu = rewizje jednego programu (P1). Status programu: aktywny, dopóki ma bieżącą wersję. */
+function toProgression(p: Progression | null | undefined): ContractProgression | null {
+  if (!p) return null
+  const act = (a: FailAction): ContractFailAction => ({ kind: a.kind, pct: a.pct ?? null, round_kg: a.roundKg ?? null })
+  const out: ContractProgression = { type: p.type, history_key: p.historyKey ?? 'exercise', break_days: p.breakDays ?? null }
+  if (p.type === 'linear') out.succ_needed = Math.max(1, p.succNeeded ?? 1)
+  if (p.type === 'sum') out.sum_target = p.sumTarget ?? null
+  if (p.type === 'staged') { out.stages = [...(p.stages ?? [])]; out.on_exhaust = p.onExhaust ? act(p.onExhaust) : null }
+  out.fail = p.fail ? { after: p.fail.after, action: act(p.fail.action) } : null
+  return out
+}
+
+function fromProgression(p: ContractProgression | null | undefined): Progression | null {
+  if (!p) return null
+  const act = (a: ContractFailAction): FailAction => ({ kind: a.kind, pct: a.pct ?? null, roundKg: a.round_kg ?? null })
+  return {
+    type: p.type, succNeeded: p.succ_needed ?? null, sumTarget: p.sum_target ?? null, stages: p.stages ? [...p.stages] : null,
+    onExhaust: p.on_exhaust ? act(p.on_exhaust) : null, fail: p.fail ? { after: p.fail.after, action: act(p.fail.action) } : null,
+    historyKey: p.history_key ?? 'exercise', breakDays: p.break_days ?? null,
+  }
+}
+
+function toPrescription(it: Recipe): ContractPrescription | null {
+  const r = parseReps(it.reps)
+  const ladder = (it.ladder ?? []).map((x) => x.trim()).filter(Boolean)
+  const has = it.sets != null || blank(it.reps) || blank(it.load) || blank(it.rir) || it.stepKg != null || blank(it.stepText) || ladder.length > 0 || !!it.progression
+  return has
+    ? {
+        sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder, load: blank(it.load), text: blank(it.reps),
+        rir: blank(it.rir), step_kg: it.stepKg ?? null, step_text: blank(it.stepText), progression: toProgression(it.progression),
+      }
+    : null
+}
+
+function fromPrescription(p: ContractPrescription | null | undefined): Recipe {
+  const reps = p?.text ?? (p?.reps_min != null ? (p.reps_min === p.reps_max ? String(p.reps_min) : `${p.reps_min}–${p.reps_max}`) : null)
+  return {
+    sets: p?.sets ?? null, reps, load: p?.load ?? null, rir: p?.rir ?? null, stepKg: p?.step_kg ?? null, stepText: p?.step_text ?? null,
+    ...(p?.ladder?.length ? { ladder: [...p.ladder] } : {}),
+    ...(p?.progression ? { progression: fromProgression(p.progression) } : {}),
+  }
+}
+
+const modeOf = (e: Exercise | undefined): { exercise_mode: ContractMode; counterweight: boolean | null } =>
+  e ? { exercise_mode: e.mode ?? 'weight', counterweight: (e.mode ?? 'weight') === 'weight' ? !!e.counterweight : null } : { exercise_mode: null, counterweight: null }
+
 export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, who: Identity): ContractProgram[] {
   const lineages = new Map<string, Plan[]>()
   for (const p of plans) {
@@ -205,7 +291,7 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
       // Status w tej wersji (brak = aktywny: dane sprzed wielu planów)
       const archived = p.status === 'archived'
       out.push({
-        schema: 'trener.program/2',
+        schema: 'trener.program/3',
         id,
         user_id: who.userId,
         rev: i + 1,
@@ -220,28 +306,21 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
           order: di,
           label: d.name,
           name: null,
-          exercises: d.items.map((it, ii) => {
-            const r = parseReps(it.reps)
-            const ladder = (it.ladder ?? []).map((x) => x.trim()).filter(Boolean)
-            const has = it.sets != null || blank(it.reps) || blank(it.load) || blank(it.rir) || it.stepKg != null || blank(it.stepText) || ladder.length > 0
-            return {
-              order: ii,
-              exercise_id: it.exerciseId,
-              name: names.get(it.exerciseId)?.name ?? it.exerciseId,
-              default_variant: blank(it.variant),
-              prescription: has
-                ? {
-                    sets: it.sets ?? null, reps_min: r.min, reps_max: r.max, ladder, load: blank(it.load), text: blank(it.reps),
-                    rir: blank(it.rir), step_kg: it.stepKg ?? null, step_text: blank(it.stepText),
-                  }
-                : null,
-              note: blank(it.note),
-              alternatives: (it.alternatives ?? []).map((a) => ({
-                exercise_id: a.exerciseId, name: names.get(a.exerciseId)?.name ?? a.exerciseId,
-                default_variant: blank(a.variant), note: blank(a.note),
-              })),
-            }
-          }),
+          exercises: d.items.map((it, ii) => ({
+            order: ii,
+            exercise_id: it.exerciseId,
+            name: names.get(it.exerciseId)?.name ?? it.exerciseId,
+            default_variant: blank(it.variant),
+            prescription: toPrescription(it),
+            note: blank(it.note),
+            role: blank(it.role),
+            ...modeOf(names.get(it.exerciseId)),
+            alternatives: (it.alternatives ?? []).map((a) => ({
+              exercise_id: a.exerciseId, name: names.get(a.exerciseId)?.name ?? a.exerciseId,
+              default_variant: blank(a.variant), note: blank(a.note),
+              prescription: toPrescription(a), ...modeOf(names.get(a.exerciseId)),
+            })),
+          })),
         })),
       })
     })
@@ -310,7 +389,11 @@ export function fromContractSession(
         durationS: st.duration_s ?? null,
         note: st.note ?? null,
         ...(st.skipped ? { skipped: true } : {}),
+        ...(st.kind && st.kind !== 'work' ? { kind: st.kind } : {}),
+        ...(st.rir != null ? { rir: st.rir } : {}),
       })),
+      ...(x.role ? { role: x.role } : {}),
+      ...(x.target ? { target: { reps: x.target.reps, sets: x.target.sets, kg: x.target.kg, status: x.target.status, rule: x.target.rule, why: x.target.why, programRev: x.target.program_rev ?? null } } : {}),
       updatedAt: doc.updated_at,
     }
   })
@@ -328,17 +411,16 @@ export function fromContractDays(doc: ContractProgram, dayIdFor: (label: string)
       items: d.exercises
         .slice()
         .sort((a, b) => a.order - b.order)
-        .map((it) => {
-          const p = it.prescription
-          const reps = p?.text ?? (p?.reps_min != null ? (p.reps_min === p.reps_max ? String(p.reps_min) : `${p.reps_min}–${p.reps_max}`) : null)
-          return {
-            exerciseId: it.exercise_id ?? it.name, sets: p?.sets ?? null, reps,
-            load: p?.load ?? null, variant: it.default_variant ?? null, note: it.note ?? null,
-            rir: p?.rir ?? null, stepKg: p?.step_kg ?? null, stepText: p?.step_text ?? null,
-            ...(p?.ladder?.length ? { ladder: [...p.ladder] } : {}),
-            alternatives: (it.alternatives ?? []).map((a) => ({ exerciseId: a.exercise_id ?? a.name, variant: a.default_variant ?? null, note: a.note ?? null })),
-          }
-        }),
+        .map((it) => ({
+          exerciseId: it.exercise_id ?? it.name,
+          ...fromPrescription(it.prescription),
+          variant: it.default_variant ?? null, note: it.note ?? null,
+          ...(it.role ? { role: it.role } : {}),
+          alternatives: (it.alternatives ?? []).map((a): PlanAlt => ({
+            exerciseId: a.exercise_id ?? a.name, variant: a.default_variant ?? null, note: a.note ?? null,
+            ...(a.prescription ? fromPrescription(a.prescription) : {}),
+          })),
+        })),
     }))
 }
 

@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import { db, type ExerciseMode, type SetRow } from '../db'
+import { db, type ExerciseMode, type SetKind, type SetRow } from '../db'
 import ProgressChart from '../chart'
 import {
   EVENTS, MEASURES, checkSet, doneSets, eventLabel, fmtNum, fmtSetLong, fmtSets, hasSetData, loadLabel, parseNum, parseQuick,
-  daysBetween, pickMeasure, planShort, progressionTarget, progressPoints, sessionLabel, watermark,
+  daysBetween, pickMeasure, planShort, progressPoints, sessionLabel, watermark, type Target,
 } from '../logic'
 import { BottomSheet, useToast, useWakeLock } from '../ui'
 import { maxBase, maxPlan, MAX_GOOD_REPS, type MaxBase } from '../onerm'
@@ -13,7 +13,13 @@ import { modeShort } from '../setup'
 import { ModeSheet } from './SetupParts'
 
 /** keep: pola serii bez własnego pola na ekranie (strona L/P, czas, notatka) — edycja ich nie kasuje (usterka 2). */
-interface Row { reps: string; kg: string; assist: string; skipped?: boolean; keep?: Pick<SetRow, 'side' | 'durationS' | 'note'> }
+interface Row { reps: string; kg: string; assist: string; skipped?: boolean; kind?: SetKind; rir?: string; keep?: Pick<SetRow, 'side' | 'durationS' | 'note'> }
+
+/** P6: typ serii — tylko w dzienniku (plan nie przepisuje top/back-off). Brak = robocza. */
+const KINDS: { k: SetKind; label: string }[] = [
+  { k: 'warmup', label: 'rozgrzewka' }, { k: 'work', label: 'robocza' }, { k: 'top', label: 'top' },
+  { k: 'backoff', label: 'back-off' }, { k: 'amrap', label: 'AMRAP' }, { k: 'drop', label: 'drop' },
+]
 
 const EMPTY: Row = { reps: '', kg: '', assist: '' }
 const keepOf = (s: SetRow): Row['keep'] => {
@@ -23,13 +29,22 @@ const keepOf = (s: SetRow): Row['keep'] => {
   if (s.note != null) k.note = s.note
   return Object.keys(k).length ? k : undefined
 }
-const toRow = (s: SetRow): Row => ({ reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg), assist: s.assist ?? '', skipped: s.skipped, keep: keepOf(s) })
+const toRow = (s: SetRow): Row => ({
+  reps: s.reps === null ? '' : String(s.reps), kg: fmtNum(s.kg), assist: s.assist ?? '', skipped: s.skipped, keep: keepOf(s),
+  ...(s.kind && s.kind !== 'work' ? { kind: s.kind } : {}), ...(s.rir != null ? { rir: fmtNum(s.rir) } : {}),
+})
+/** Typ i RIR serii (P6): tylko gdy wpisane. */
+const extraOf = (r: Row): Pick<SetRow, 'kind' | 'rir'> => {
+  const rir = r.rir?.trim() ? parseNum(r.rir) : null
+  return { ...(r.kind && r.kind !== 'work' ? { kind: r.kind } : {}), ...(rir != null && rir >= 0 && rir <= 10 ? { rir: Math.round(rir * 2) / 2 } : {}) }
+}
 /** Sposób zapisu z biblioteki decyduje, co trafia do serii (kontrakt trener.exercise/1, E4). */
 const toSet = (r: Row, mode: ExerciseMode): SetRow => r.skipped && !r.reps.trim() ? { reps: null, kg: null, skipped: true, ...r.keep, durationS: undefined } : ({
   reps: parseNum(r.reps),
   kg: mode === 'assist' ? null : parseNum(r.kg),
   assist: mode === 'assist' && r.assist.trim() ? r.assist.trim() : null,
   ...r.keep,
+  ...extraOf(r),
 })
 
 /** Ekran ćwiczenia (P4): wykres, serie z „+/−”, pominięcie; rzadkie rzeczy zwinięte w „Więcej”. */
@@ -39,6 +54,9 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const exercise = useLiveQuery(async () => (entry ? db.exercises.get(entry.exerciseId) : undefined), [entry?.exerciseId])
   const prev = useLiveQuery(async () => (entry ? (await data.previousEntry(entry.exerciseId, entry.sortKey)) ?? null : undefined), [entry?.exerciseId, entry?.sortKey])
   const tbase = useLiveQuery(async () => (entry ? (await data.targetBase(entry.exerciseId, entry.sortKey)) ?? null : undefined), [entry?.exerciseId, entry?.sortKey])
+  // P2–P5: cel z reguły planu (pozycja albo recepta alternatywy), historia według klucza z planu
+  const tcalc = useLiveQuery(async () => (entry && session ? data.targetFor(entry, session) : undefined),
+    [entry?.id, entry?.exerciseId, entry?.variant, entry?.role, entry?.sortKey, session?.planId, session?.dayId, session?.startedAt])
   const prevSession = useLiveQuery(async () => (prev ? db.sessions.get(prev.sessionId) : undefined), [prev?.sessionId])
   const history = useLiveQuery(async () => (entry ? (await data.exerciseHistory(entry.exerciseId)).filter((r) => r.session.sortKey <= entry.sortKey) : []), [entry?.exerciseId, entry?.sortKey])
   const variants = useLiveQuery(async () => {
@@ -46,16 +64,8 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
     const all = await db.entries.where('exerciseId').equals(entry.exerciseId).toArray()
     return [...new Set(all.map((e) => e.variant).filter((v): v is string => !!v))].sort()
   }, [entry?.exerciseId])
-  /** Pozycja planu dla tego miejsca: wprost albo przez alternatywę (Q3) — wtedy bez celu z planu. */
-  const slot = useLiveQuery(async () => {
-    if (!session?.planId || !entry) return null
-    const plan = await db.plans.get(session.planId)
-    const items = plan?.days.find((d) => d.id === session.dayId)?.items ?? []
-    const main = items.find((i) => i.exerciseId === entry.exerciseId)
-    if (main) return { item: main, alt: false }
-    const via = items.find((i) => i.alternatives?.some((a) => a.exerciseId === entry.exerciseId))
-    return via ? { item: via, alt: true } : null
-  }, [session?.planId, session?.dayId, entry?.exerciseId])
+  /** Pozycja planu dla tego miejsca: wprost albo przez alternatywę (Q3); recepta alternatywy, gdy ją ma (P5). */
+  const slot = useLiveQuery(async () => (session && entry ? data.slotFor(session, entry.exerciseId) : null), [session?.planId, session?.dayId, entry?.exerciseId])
   const planned = slot?.item ?? null
   const altNote = slot?.alt ? planned?.alternatives?.find((a) => a.exerciseId === entry?.exerciseId)?.note ?? null : null
   const swapOptions = planned ? [planned.exerciseId, ...(planned.alternatives ?? []).map((a) => a.exerciseId)].filter((x) => x !== entry?.exerciseId) : []
@@ -71,39 +81,45 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const [quick, setQuick] = useState('')
   const [maxOpen, setMaxOpen] = useState(false)
   const [modeOpen, setModeOpen] = useState(false)
+  const [detailOn, setDetailOn] = useState(false)
   const names = useLiveQuery(async () => (await db.exercises.toArray()).map((e) => e.name).sort(), [])
   const inited = useRef<string | null>(null)
   const toast = useToast()
   useWakeLock(!!session && !session.endedAt)
 
   useEffect(() => {
-    if (!entry || prev === undefined || tbase === undefined || slot === undefined || inited.current === entry.id) return
+    if (!entry || prev === undefined || tbase === undefined || slot === undefined || tcalc === undefined || inited.current === entry.id) return
     inited.current = entry.id
     // usterka 9: szczebel celu z większą liczbą serii niż „sets” w planie dostaje tyle kratek
-    const tSets = slot?.alt ? 0 : progressionTarget(exercise?.mode, planned, tbase?.entry.sets ?? null, { counterweight: exercise?.counterweight })?.sets ?? 0
-    const n = Math.max(entry.sets.length, slot?.alt ? 0 : planned?.sets ?? 0, tSets, planned ? 0 : prev ? doneSets(prev.sets).length : 0, 1)
+    const tSets = (entry.target ?? tcalc)?.sets ?? 0
+    const warm = entry.sets.filter((x) => x.kind === 'warmup').length   // P6: rozgrzewka nie zabiera kratki serii z planu
+    const n = Math.max(entry.sets.length, (slot?.recipe?.sets ?? 0) + warm, tSets + warm, planned ? 0 : prev ? doneSets(prev.sets).length : 0, 1)
     const r = entry.sets.map(toRow)
     while (r.length < n) r.push({ ...EMPTY })
     setRows(r)
     setNote(entry.note)
     setText(entry.text ?? '')
-  }, [entry, prev, tbase, slot, planned, exercise])
+  }, [entry, prev, tbase, slot, planned, tcalc])
 
   if (!entry || !session || rows === null) return null
 
   const mode: ExerciseMode = exercise?.mode ?? 'weight'
   const topts = { counterweight: exercise?.counterweight, daysSince: daysBetween(tbase?.startedAt, session.startedAt ?? new Date().toISOString()), note: data.skippedNote(tbase?.skipped) }
   const baseSets = tbase?.entry.sets ?? null
-  const wm = (i: number) => watermark(mode, slot?.alt ? null : planned, baseSets, i, topts)
+  const closed = !!session.endedAt
+  // P3: cel zapisany przy pierwszej serii ma pierwszeństwo (nie zmienia się, gdy zmienisz plan w trakcie); po zamknięciu tylko zapisany
+  const target: Pick<Target, 'reps' | 'sets' | 'kg' | 'status' | 'why'> | null = entry.target ?? (closed ? null : tcalc ?? null)
+  const wm = (i: number) => watermark(mode, slot?.recipe ?? null, baseSets, i, { ...topts, target: target ? { ...target, rule: entry.target?.rule ?? tcalc?.rule ?? 'ladder' } : null })
+  const detail = detailOn || entry.sets.some((x) => (x.kind && x.kind !== 'work') || x.rir != null)
   const textMode = entry.mode === 'text'
   const skipped = entry.events.includes('Skip')
-  const closed = !!session.endedAt
 
   const save = (next: Row[]) => {
     setRows(next)
     data.updateEntry(entry.id, { sets: next.map((r) => toSet(r, mode)) })
   }
-  const edit = (i: number, field: 'reps' | 'kg' | 'assist', value: string) => {
+  const setKind = (i: number, kind: SetKind) => save(rows.map((r, j) => (j === i ? { ...r, kind: kind === 'work' ? undefined : kind } : r)))
+  const edit = (i: number, field: 'reps' | 'kg' | 'assist' | 'rir', value: string) => {
     const next = rows.map((r, j) => (j === i ? { ...r, [field]: value, skipped: false } : r))
     setDismissed((d) => { const n = new Set(d); n.delete(i); return n })
     save(next)
@@ -142,7 +158,6 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
   const measure = pickMeasure(rowsH, mode, exercise?.counterweight, exercise?.levels)
   const points = progressPoints(rowsH.slice(0, 8), measure, exercise?.levels)
   const lastLine = prev ? `${prevSession ? sessionLabel(prevSession) : 'ostatnio'}: ${prev.mode === 'text' ? prev.text ?? '' : doneSets(prev.sets).map(fmtSetLong).join(' · ')}` : 'pierwszy raz'
-  const target = !closed && !slot?.alt ? progressionTarget(mode, planned, baseSets, topts) : null
   const planLine = slot?.alt ? `w miejsce: ${allNames?.get(planned!.exerciseId)?.name ?? '—'}` : planShort(planned)
   const allVariants = [...new Set([...(variants ?? []), ...(entry.variant ? [entry.variant] : [])])]
   const base = mode === 'weight' && !exercise?.counterweight ? maxBase(rowsH) : null
@@ -172,7 +187,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
         ) : <a className="sub" href={`#/historia/c/${encodeURIComponent(entry.exerciseId)}`}>cała historia ›</a>}
         <div className="sub">{lastLine}</div>
         {planLine && <div className="sub">plan {planLine}</div>}
-        {target && <div className="sub">dziś: <b>{target.why}</b></div>}
+        {target && <div className="sub">{closed ? 'cel był' : 'dziś'}: <b>{target.why}</b>{entry.target && !closed ? ' · zapisany przy pierwszej serii' : ''}</div>}
       </div>
       {(planned?.note || altNote || exercise?.note) && (
         <div className="exnote">{[slot?.alt ? altNote : planned?.note, exercise?.note].filter(Boolean).join(' · ')}</div>
@@ -214,7 +229,7 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
             const w = wm(i)
             const live = entry.sets[i]
             const sus = live?.flag === 'suspect' && !dismissed.has(i)
-            const chk = sus ? checkSet(live, i, prev?.sets ?? null) : null
+            const chk = sus ? checkSet(live, entry.sets.slice(0, i).filter((x) => x.kind !== 'warmup').length, prev?.sets ?? null) : null
             return (
               <Fragment key={i}>
                 <span className="sub">{i + 1}</span>
@@ -227,6 +242,17 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
                   <input className={`num ${live?.flag === 'suspect' ? 'warnb' : ''}`} inputMode="decimal" enterKeyHint="next"
                     aria-label={`Seria ${i + 1}, ${mode === 'bodyweight' ? 'dodatkowe kilogramy' : exercise?.counterweight ? 'kilogramy odciążenia' : 'kilogramy'}`}
                     placeholder={w?.kg != null ? fmtNum(w.kg) : mode === 'bodyweight' ? '—' : ''} value={r.kg} onChange={(e) => edit(i, 'kg', e.target.value)} />
+                )}
+                {detail && (
+                  <div className="setx" style={{ gridColumn: '1 / -1', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: -2 }}>
+                    <select className="field" aria-label={`Seria ${i + 1}, typ`} style={{ width: 'auto', minHeight: 34, padding: '2px 8px' }}
+                      value={r.kind ?? 'work'} onChange={(e) => setKind(i, e.target.value as SetKind)}>
+                      {KINDS.map((x) => <option key={x.k} value={x.k}>{x.label}</option>)}
+                    </select>
+                    <span className="sub">RIR</span>
+                    <input className="num" inputMode="decimal" aria-label={`Seria ${i + 1}, zapas powtórzeń (RIR)`} style={{ width: 56, minHeight: 34 }}
+                      placeholder="—" value={r.rir ?? ''} onChange={(e) => edit(i, 'rir', e.target.value)} />
+                  </div>
                 )}
                 {sus && (
                   <div className="warnbox">
@@ -264,6 +290,12 @@ export default function EntryView({ sessionId, entryId }: { sessionId: string; e
             </div>
           )}
           {!textMode && <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setMode('text')}>Zapisz tekstem zamiast serii</button>}
+          {!textMode && !skipped && (
+            <label className="line" style={{ cursor: 'pointer' }}>
+              <span>Typ serii i RIR przy seriach <span className="sub">(rozgrzewka i drop nie liczą się do celu)</span></span>
+              <input type="checkbox" checked={detail} disabled={detail && !detailOn} onChange={(e) => setDetailOn(e.target.checked)} />
+            </label>
+          )}
 
           {base && <button className="line" onClick={() => setMaxOpen(true)}><span>Rozpisz dojście do 1RM</span><span className="sub">›</span></button>}
 

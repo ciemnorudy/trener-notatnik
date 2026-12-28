@@ -1,4 +1,4 @@
-import type { Entry, Session, SetRow } from './db'
+import type { Entry, Progression, Session, SetRow } from './db'
 
 /** Czyste funkcje: formatowanie, sygnały jakości danych. Bez bazy, łatwe do testów. */
 
@@ -79,6 +79,7 @@ export function checkSet(set: SetRow, idx: number, prev: SetRow[] | null): Check
   if (set.kg > LIMITS.maxKg) {
     return { suspect: true, reason: `${fmtNum(set.kg)} kg? To więcej niż ${LIMITS.maxKg} kg.`, suggestion: guess(set.kg, prev, idx) }
   }
+  if (set.kind === 'warmup') return { suspect: false }          // P6: rozgrzewka jest lżejsza z założenia — bez porównania
   const ref = refKg(prev, idx)
   if (ref !== null && ref > 0 && set.kg > ref * LIMITS.jump) {
     return {
@@ -91,7 +92,8 @@ export function checkSet(set: SetRow, idx: number, prev: SetRow[] | null): Check
 }
 
 function refKg(prev: SetRow[] | null, idx: number): number | null {
-  const done = prev ? doneSets(prev).filter((s) => s.kg !== null) : []
+  // P6: punktem odniesienia są serie bez rozgrzewki (seria 1 dziś ↔ pierwsza robocza poprzednio)
+  const done = prev ? doneSets(prev).filter((s) => s.kg !== null && s.kind !== 'warmup') : []
   if (!done.length) return null
   return (done[idx] ?? done[done.length - 1]).kg
 }
@@ -105,7 +107,9 @@ function guess(kg: number, prev: SetRow[] | null, idx: number): number | null {
 }
 
 export function applyChecks(sets: SetRow[], prev: SetRow[] | null): SetRow[] {
-  return sets.map((s, i) => {
+  let work = 0
+  return sets.map((s) => {
+    const i = s.kind === 'warmup' ? 0 : work++                    // numer serii bez rozgrzewek
     if (s.flag === 'confirmed') return s
     const c = checkSet(s, i, prev)
     return c.suspect ? { ...s, flag: 'suspect', reason: c.reason } : { ...s, flag: null, reason: undefined }
@@ -356,7 +360,7 @@ export function prescriptionLine(it: { sets?: number | null; reps?: string | nul
 export const AUTO_CLOSE_H = 4
 
 /** Pozycja planu potrzebna kratkom: liczba serii, przedział powtórzeń, obciążenie, reguła progresji. */
-export interface SlotPlan { sets?: number | null; reps?: string | null; load?: string | null; stepKg?: number | null; stepText?: string | null; ladder?: string[] | null }
+export interface SlotPlan { sets?: number | null; reps?: string | null; load?: string | null; stepKg?: number | null; stepText?: string | null; ladder?: string[] | null; progression?: Progression | null }
 
 // ---------- progresja z planu (PROG-001: double progression po drabince; decyzja Pawła 26.12.2026, buglog #2/#6) ----------
 
@@ -424,57 +428,172 @@ export function daysBetween(fromIso: string | null | undefined, toIso: string | 
   return Number.isFinite(d) ? Math.floor(d) : null
 }
 
-/** Kontekst celu: odciążenie (kg = pomoc maszyny), dni od podstawy celu, adnotacja (np. pominięty deload). */
-export interface TargetOpts { counterweight?: boolean; daysSince?: number | null; note?: string | null }
+/**
+ * Kontekst celu: odciążenie (kg = pomoc maszyny), dni od podstawy celu, adnotacja (np. pominięty deload),
+ * historia podstaw od najnowszej (P3: stan reguły wyliczany z dziennika; brak = tylko `prev`).
+ */
+export interface TargetOpts { counterweight?: boolean; daysSince?: number | null; note?: string | null; history?: SetRow[][] }
 
 export interface Target {
   reps: number
   /** Liczba serii szczebla celu (kratki: nie mniej niż tyle — usterka 9). */
   sets: number
   kg: number | null
-  /** start: bez historii · hold: ten sam ciężar, następny szczebel · progress: +skok, od pierwszego szczebla · top: góra bez skoku
-   *  · break: przerwa dłuższa niż BREAK_DAYS — ostatni wynik, bez wzrostu */
-  status: 'start' | 'hold' | 'progress' | 'top' | 'break'
+  /** start: bez historii · hold: ten sam ciężar, następny szczebel · progress: +skok · top: góra bez skoku
+   *  · break: przerwa dłuższa niż próg — bez wzrostu · fail: zadziałała reakcja na porażkę · stage: następny schemat (staged) */
+  status: 'start' | 'hold' | 'progress' | 'top' | 'break' | 'fail' | 'stage'
+  rule: 'ladder' | 'linear' | 'sum' | 'staged'
   why: string
 }
 
+type Rung = { sets: number; reps: number }
+const rungTxt = (r: Rung) => `${r.sets}×${r.reps}`
+
+/** P6: do reguły liczą się serie robocze — bez rozgrzewki i dropów; back-off tylko, gdy nie ma innych. */
+export function ruleSets(sets: SetRow[]): SetRow[] {
+  const s = sets.filter((x) => x.kind !== 'warmup' && x.kind !== 'drop')
+  const main = s.filter((x) => x.kind !== 'backoff')
+  return doneSets(main).length ? main : s
+}
+
+/** Schematy reguły staged: „5x3+” → 5 serii po 3 (+ = AMRAP w ostatniej). */
+export function parseStages(stages: string[] | null | undefined): Rung[] {
+  return (stages ?? []).map((t) => parseRung(t.replace(/\+\s*$/, ''))).filter((x): x is Rung => !!x)
+}
+
+/** Etap ostatniej sesji: schemat o tej samej liczbie serii roboczych (inaczej najbliższy). */
+function stageOf(stages: Rung[], sets: SetRow[], cw: boolean): number {
+  const kg = workingKg(sets, cw)
+  const n = doneSets(sets).filter((s) => (s.kg ?? null) === kg).length
+  let best = 0
+  stages.forEach((st, i) => { if (Math.abs(st.sets - n) < Math.abs(stages[best].sets - n)) best = i })
+  return best
+}
+
+const roundTo = (kg: number, step: number, up: boolean) => {
+  const v = kg / step
+  return Math.max(0, (up ? Math.ceil(v - 1e-9) : Math.floor(v + 1e-9)) * step)
+}
+
 /**
- * Cel na dziś z reguły zapisanej w planie (PROG-001): zaliczony najwyższy szczebel → ciężar + skok i powrót
- * na pierwszy szczebel; inaczej ten sam ciężar i następny szczebel. Bez historii: pierwszy szczebel i ciężar z planu.
- * Null, gdy plan nie zna serii i przedziału powtórzeń — wtedy kratki biorą wartości z ostatniej sesji.
+ * Cel na dziś z reguły zapisanej w planie (trener.program/3). Typy:
+ * ladder — PROG-001: zaliczony najwyższy szczebel → +skok i pierwszy szczebel, inaczej następny szczebel;
+ * linear — sets × górna liczba powtórzeń; po `succNeeded` zaliczonych sesjach z rzędu +skok;
+ * sum — suma powtórzeń na ciężarze roboczym ≥ `sumTarget` → +skok;
+ * staged — schematy przy tym samym ciężarze; porażka → następny, po ostatnim → `onExhaust`.
+ * Reakcja na porażkę (`fail`): porażka = sesja poniżej pierwszego szczebla na ciężarze roboczym, liczona z rzędu.
+ * Null, gdy reguły nie ma (type none albo plan nie zna serii i przedziału) — wtedy kratki biorą wartości z ostatniej sesji.
  */
 export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, opts: TargetOpts = {}): Target | null {
-  const ladder = ladderOf(item)
-  if (!ladder.length) return null
-  const done = prev ? doneSets(prev) : []
-  const planKg = loadKg(item?.load)
+  const pr = item?.progression ?? null
+  const type = pr?.type ?? 'ladder'
+  if (type === 'none') return null
+  const range = repsRange(item?.reps)
+  const stages = type === 'staged' ? parseStages(pr?.stages) : []
+  // schemat szczebli danej reguły
+  const ladder: Rung[] =
+    type === 'staged' ? stages
+      : type === 'linear' ? (item?.sets && range ? [{ sets: item.sets, reps: range[1] }] : [])
+        : type === 'sum' ? (item?.sets && pr?.sumTarget ? [{ sets: item.sets, reps: range ? range[0] : Math.ceil(pr.sumTarget / item.sets) }] : [])
+          : ladderOf(item)
+  if (!ladder.length || (type === 'staged' && ladder.length < 2)) return null
+  const rule = type as Target['rule']
   const cw = mode !== 'assist' && !!opts.counterweight
-  const rung = (r: { sets: number; reps: number }) => `${r.sets}×${r.reps}`
   const tail = opts.note ? ` (${opts.note})` : ''
   const at_ = (kg: number | null) => (kg != null ? ` na ${fmtNum(kg)} kg${cw ? ' odciążenia' : ''}` : '')
-  if (!done.length) {
-    return { reps: ladder[0].reps, sets: ladder[0].sets, kg: mode === 'assist' ? null : planKg, status: 'start', why: `pierwszy raz: ${rung(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}${tail}` }
+  const hist = (opts.history ?? (prev ? [prev] : [])).map(ruleSets).filter((h) => doneSets(h).length)
+  const planKg = loadKg(item?.load)
+  const T = (r: Rung, kg: number | null, status: Target['status'], why: string): Target => ({ reps: r.reps, sets: r.sets, kg, status, rule, why: why + tail })
+
+  if (!hist.length) {
+    return T(ladder[0], mode === 'assist' ? null : planKg, 'start', `pierwszy raz: ${rungTxt(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}`)
   }
-  const kg = mode === 'assist' ? null : workingKg(done, cw)
-  const pos = rungReached(ladder, done, cw)
+  const last = hist[0]
+  const kgOf = (s: SetRow[]) => (mode === 'assist' ? null : workingKg(s, cw))
+  const kg = kgOf(last)
   const at = at_(kg)
-  const last = pos ? `zaliczone ${rung(ladder[pos - 1])}` : `poniżej ${rung(ladder[0])}`
-  if (opts.daysSince != null && opts.daysSince > BREAK_DAYS) {
-    const r = ladder[Math.max(pos - 1, 0)]
-    return { reps: r.reps, sets: r.sets, kg, status: 'break', why: `przerwa ${opts.daysSince} dni — bez wzrostu: ${rung(r)}${at} jak ostatnio${tail}` }
+  const step = item?.stepKg ?? null
+  const up = (k: number) => (cw ? Math.max(0, k - step!) : k + step!)
+  const how = step ? (cw ? `−${fmtNum(step)} kg odciążenia` : `+${fmtNum(step)} kg`) : ''
+  const easier = (a: number, b: number) => (cw ? a > b : a < b)        // a lżejsze niż b
+  const sumAt = (s: SetRow[]) => { const k = kgOf(s); return doneSets(s).filter((x) => (x.kg ?? null) === k && x.flag !== 'suspect').reduce((n, x) => n + (x.reps ?? 0), 0) }
+  const stageIdx = type === 'staged' ? stageOf(stages, last, cw) : 0
+  const pos = type === 'staged' ? 0 : rungReached(ladder, last, cw)
+
+  // przerwa: bez wzrostu (P1)
+  const brk = pr?.breakDays ?? BREAK_DAYS
+  if (opts.daysSince != null && opts.daysSince > brk) {
+    const r = type === 'staged' ? ladder[stageIdx] : ladder[Math.max(pos - 1, 0)]
+    return T(r, kg, 'break', `przerwa ${opts.daysSince} dni — bez wzrostu: ${rungTxt(r)}${at} jak ostatnio`)
   }
-  if (pos === ladder.length) {
-    if (kg != null && item?.stepKg) {
-      // E7: przy odciążeniu postęp = mniej pomocy maszyny (usterka 1)
-      const next = cw ? Math.max(0, kg - item.stepKg) : kg + item.stepKg
-      const how = cw ? `−${fmtNum(item.stepKg)} kg odciążenia` : `+${fmtNum(item.stepKg)} kg`
-      return { reps: ladder[0].reps, sets: ladder[0].sets, kg: next, status: 'progress', why: `${last}${at} — góra drabinki → ${how}, od ${rung(ladder[0])}${tail}` }
+
+  // reakcja (P2): wspólna dla fail i onExhaust
+  const act = (a: { kind: string; pct?: number | null; roundKg?: number | null }, reason: string, normal: Rung): Target => {
+    if (a.kind === 'back_to_prev' && kg != null) {
+      const prevKg = hist.map(kgOf).find((k) => k != null && k !== kg && easier(k, kg))
+      if (prevKg != null) return T(type === 'staged' ? ladder[0] : ladder[ladder.length - 1], prevKg, 'fail', `${reason} → wróć do ${fmtNum(prevKg)} kg${cw ? ' odciążenia' : ''} (reguła planu)`)
     }
-    const top = ladder[ladder.length - 1]
-    const hint = item?.stepText ? `następny krok z planu: ${item.stepText}` : kg != null ? 'wpisz skok w planie, żeby dokładać' : 'czas na trudniejszy wariant'
-    return { reps: top.reps, sets: top.sets, kg, status: 'top', why: `${last}${at} — góra drabinki; ${hint}${tail}` }
+    if (a.kind === 'minus_pct' && kg != null && a.pct) {
+      const raw = cw ? kg * (1 + a.pct / 100) : kg * (1 - a.pct / 100)
+      const next = roundTo(raw, a.roundKg ?? 2.5, cw)
+      return T(ladder[0], next, 'fail', `${reason} → ${cw ? '+' : '−'}${fmtNum(a.pct)}%: ${fmtNum(next)} kg (reguła planu)`)
+    }
+    return T(normal, kg, 'fail', `${reason} — zostajesz${at} (reguła planu)`)
   }
-  return { reps: ladder[pos].reps, sets: ladder[pos].sets, kg, status: 'hold', why: `${last}${at} → cel ${rung(ladder[pos])}${tail}` }
+
+  if (type === 'staged') {
+    const st = stages[stageIdx]
+    const ok = rungReached([st], last, cw) === 1
+    if (ok) {
+      if (kg != null && step) return T(st, up(kg), 'progress', `zaliczone ${rungTxt(st)}${at} → ${how}, ten sam schemat`)
+      return T(st, kg, 'top', `zaliczone ${rungTxt(st)}${at}; wpisz skok w planie, żeby dokładać`)
+    }
+    if (stageIdx < stages.length - 1) return T(stages[stageIdx + 1], kg, 'stage', `niezaliczone ${rungTxt(st)}${at} → następny schemat ${rungTxt(stages[stageIdx + 1])}`)
+    const ex = pr?.onExhaust
+    return ex ? act(ex, `niezaliczony ostatni schemat ${rungTxt(st)}${at}`, stages[0]) : T(st, kg, 'hold', `niezaliczony ostatni schemat ${rungTxt(st)}${at} — zostajesz`)
+  }
+
+  // porażka z rzędu na tym samym ciężarze
+  const failed = (s: SetRow[]) => rungReached([ladder[0]], s, cw) === 0
+  let streak = 0
+  for (const h of hist) { if (kgOf(h) !== kg || !failed(h)) break; streak++ }
+  const normal = (() => {
+    if (type === 'linear') return ladder[0]
+    if (type === 'sum') return ladder[0]
+    return pos === ladder.length ? ladder[ladder.length - 1] : ladder[pos]
+  })()
+  if (pr?.fail && streak >= pr.fail.after) return act(pr.fail.action, `${streak}× poniżej ${rungTxt(ladder[0])}${at}`, normal)
+
+  if (type === 'linear') {
+    const need = Math.max(1, pr?.succNeeded ?? 1)
+    let ok = 0
+    for (const h of hist) { if (kgOf(h) !== kg || rungReached(ladder, h, cw) !== 1) break; ok++ }
+    if (ok >= need) {
+      if (kg != null && step) return T(ladder[0], up(kg), 'progress', `zaliczone ${rungTxt(ladder[0])}${at}${need > 1 ? ` (${ok}× z rzędu)` : ''} → ${how}`)
+      return T(ladder[0], kg, 'top', `zaliczone ${rungTxt(ladder[0])}${at}; wpisz skok w planie, żeby dokładać`)
+    }
+    return T(ladder[0], kg, 'hold', ok ? `zaliczone ${ok} z ${need}${at} → jeszcze raz ${rungTxt(ladder[0])}` : `niezaliczone ${rungTxt(ladder[0])}${at} → jeszcze raz`)
+  }
+
+  if (type === 'sum') {
+    const target = pr!.sumTarget!
+    const sum = sumAt(last)
+    if (sum >= target) {
+      if (kg != null && step) return T(ladder[0], up(kg), 'progress', `suma ${sum} ≥ ${target}${at} → ${how}`)
+      return T(ladder[0], kg, 'top', `suma ${sum} ≥ ${target}${at}; wpisz skok w planie, żeby dokładać`)
+    }
+    const per = { sets: ladder[0].sets, reps: Math.ceil(target / ladder[0].sets) }
+    return T(per, kg, 'hold', `suma ${sum} z ${target}${at} → cel ${rungTxt(per)}`)
+  }
+
+  // ladder (PROG-001)
+  const lastTxt = pos ? `zaliczone ${rungTxt(ladder[pos - 1])}` : `poniżej ${rungTxt(ladder[0])}`
+  if (pos === ladder.length) {
+    if (kg != null && step) return T(ladder[0], up(kg), 'progress', `${lastTxt}${at} — góra drabinki → ${how}, od ${rungTxt(ladder[0])}`)
+    const hint = item?.stepText ? `następny krok z planu: ${item.stepText}` : kg != null ? 'wpisz skok w planie, żeby dokładać' : 'czas na trudniejszy wariant'
+    return T(ladder[ladder.length - 1], kg, 'top', `${lastTxt}${at} — góra drabinki; ${hint}`)
+  }
+  return T(ladder[pos], kg, 'hold', `${lastTxt}${at} → cel ${rungTxt(ladder[pos])}`)
 }
 
 /**
@@ -483,10 +602,11 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
  * Ciężar: z planu (gdy to liczba), inaczej z ostatniej sesji. Guma: ostatnia użyta, bez historii — z planu (T12).
  * Null, gdy nie ma skąd wziąć powtórzeń — wtedy kratkę trzeba wpisać ręcznie.
  */
-export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, idx: number, opts: TargetOpts = {}): SetRow | null {
+export function watermark(mode: QuickMode | undefined, item: SlotPlan | null, prev: SetRow[] | null, idx: number, opts: TargetOpts & { target?: Target | null } = {}): SetRow | null {
   const done = prev ? doneSets(prev) : []
   const lastAssist = done[done.length - 1]?.assist || item?.load?.trim() || null
-  const t = progressionTarget(mode, item, prev, opts)
+  // cel już policzony (albo zapisany przy wpisie — P3) ma pierwszeństwo
+  const t = 'target' in opts ? opts.target ?? null : progressionTarget(mode, item, prev, opts)
   if (t) {
     if (mode === 'assist') return { reps: t.reps, kg: null, assist: lastAssist }
     return { reps: t.reps, kg: t.kg ?? loadKg(item?.load) }
@@ -524,7 +644,8 @@ export function fmtSetLong(s: SetRow): string {
 
 /** Ile kratek: tyle serii, ile w planie (bez planu — jak ostatnio), nie mniej niż szczebel celu (usterka 9) ani niż już wpisano. */
 export function slotCount(planned: number | null | undefined, prevDone: number, sets: SetRow[], targetSets = 0): number {
-  return Math.max(planned ?? prevDone, targetSets, sets.length, 1)
+  const warm = sets.filter((s) => s.kind === 'warmup').length      // P6: rozgrzewka nie zabiera kratki serii z planu
+  return Math.max((planned ?? prevDone) + warm, targetSets + warm, sets.length, 1)
 }
 
 export function sameSet(a: SetRow | null | undefined, b: SetRow | null | undefined): boolean {
@@ -535,7 +656,7 @@ export function sameSet(a: SetRow | null | undefined, b: SetRow | null | undefin
 /** T11: mniej serii niż w planie, bez pominięcia ćwiczenia; pominięte serie się nie liczą. Null = kompletne albo nie dotyczy. */
 export function incomplete(e: Pick<Entry, 'sets' | 'events' | 'mode'>, expected: number | null | undefined): { done: number; expected: number } | null {
   if (!expected || e.mode === 'text' || e.events.includes('Skip')) return null
-  const done = doneSets(e.sets).length
+  const done = doneSets(e.sets.filter((s) => s.kind !== 'warmup')).length     // P6: rozgrzewka nie jest serią z planu
   const skipped = e.sets.filter((s) => s.skipped).length
   return done > 0 && done + skipped < expected ? { done, expected } : null
 }

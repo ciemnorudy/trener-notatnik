@@ -1,5 +1,5 @@
-import { db, type Change, type Entry, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type Session, type SetRow } from './db'
-import { AUTO_CLOSE_H, applyChecks, doneSets, fmtDate, hasSetData, incomplete, levelKey, now, slug, uid } from './logic'
+import { db, type Change, type Entry, type EntryTarget, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type PlanItem, type Recipe, type Session, type SetRow } from './db'
+import { AUTO_CLOSE_H, applyChecks, daysBetween, doneSets, fmtDate, hasSetData, incomplete, levelKey, now, progressionTarget, slug, uid, type Target } from './logic'
 import { applyDiffs, draftItems, foldName, sessionPlanDiff, type PlanDiff, type SetupDraft } from './setup'
 import { suspects } from './metrics'
 import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
@@ -345,21 +345,72 @@ export async function previousEntry(exerciseId: string, beforeSortKey: number): 
  * `skipped` — ile nowszych wpisów pominięto (do zdania „dlaczego”). Data = początek sesji (import: górna granica albo brak).
  */
 export async function targetBase(exerciseId: string, beforeSortKey: number): Promise<{ entry: Entry; startedAt: string | null; skipped: string[] } | undefined> {
+  const h = await targetHistory(exerciseId, beforeSortKey, {}, 1)
+  return h.entries[0] ? { entry: h.entries[0], startedAt: h.startedAt, skipped: h.skipped } : undefined
+}
+
+/**
+ * Historia podstaw celu od najnowszej (P3: stan reguły wyliczany z dziennika), z kluczem historii (P4):
+ * exercise — całe ćwiczenie · variant — ten sam wariant wpisu · slot — ta sama rola pozycji.
+ * Pomija „Deload”, wpisy tekstem i usunięte (jak targetBase).
+ */
+export async function targetHistory(exerciseId: string, beforeSortKey: number, key: { by?: 'exercise' | 'variant' | 'slot'; variant?: string | null; role?: string | null } = {}, limit = 12):
+  Promise<{ entries: Entry[]; startedAt: string | null; skipped: string[] }> {
   const list = await db.entries
     .where('[exerciseId+sortKey]')
     .between([exerciseId, -Infinity], [exerciseId, beforeSortKey], true, false)
     .reverse()
     .toArray()
+  const norm_ = (t: string | null | undefined) => (t ?? '').trim().toLowerCase()
+  const out: Entry[] = []
   const skipped: string[] = []
+  let startedAt: string | null = null
   for (const e of list) {
+    if (out.length >= limit) break
     if (e.deletedAt || !doneSets(e.sets).length) continue
+    if (key.by === 'variant' && norm_(e.variant) !== norm_(key.variant)) continue
+    if (key.by === 'slot' && norm_(e.role) !== norm_(key.role)) continue
     const s = await db.sessions.get(e.sessionId)
     if (!s || s.deletedAt) continue
-    if (e.mode === 'text') { skipped.push('wpis tekstem'); continue }
-    if (e.events.includes('Deload')) { skipped.push('deload'); continue }
-    return { entry: e, startedAt: s.startedAt ?? null, skipped }
+    if (e.mode === 'text') { if (!out.length) skipped.push('wpis tekstem'); continue }
+    if (e.events.includes('Deload')) { if (!out.length) skipped.push('deload'); continue }
+    if (!out.length) startedAt = s.startedAt ?? null
+    out.push(e)
   }
-  return undefined
+  return { entries: out, startedAt, skipped }
+}
+
+/** Pozycja planu dla ćwiczenia w sesji: wprost albo przez alternatywę; recepta alternatywy tylko, gdy ją ma (P5). */
+export async function slotFor(s: Pick<Session, 'planId' | 'dayId'>, exerciseId: string): Promise<{ item: PlanItem; alt: boolean; recipe: (Recipe & { exerciseId: string }) | null; planVersion: number | null } | null> {
+  if (!s.planId) return null
+  const plan = await db.plans.get(s.planId)
+  const items = plan?.days.find((d) => d.id === s.dayId)?.items ?? []
+  const main = items.find((i) => i.exerciseId === exerciseId)
+  if (main) return { item: main, alt: false, recipe: main, planVersion: plan?.version ?? null }
+  const via = items.find((i) => i.alternatives?.some((a) => a.exerciseId === exerciseId))
+  if (!via) return null
+  const a = via.alternatives!.find((x) => x.exerciseId === exerciseId)!
+  const own = a.sets != null || !!a.reps?.trim() || !!a.ladder?.length || a.progression != null
+  return { item: via, alt: true, recipe: own ? a : null, planVersion: plan?.version ?? null }
+}
+
+/**
+ * Cel na dziś dla wpisu (P2–P5): reguła z planu (pozycja albo recepta alternatywy), historia według klucza,
+ * odciążenie, przerwa od ostatniej podstawy. Null = brak reguły — kratki jak ostatnio.
+ */
+export async function targetFor(e: Entry, s: Session): Promise<(Target & { programRev?: number | null }) | null> {
+  const slot = await slotFor(s, e.exerciseId)
+  if (!slot?.recipe) return null
+  const ex = await db.exercises.get(e.exerciseId)
+  const by = slot.recipe.progression?.historyKey ?? 'exercise'
+  const h = await targetHistory(e.exerciseId, e.sortKey, { by, variant: e.variant, role: e.role ?? slot.item.role ?? null })
+  const t = progressionTarget(ex?.mode, slot.recipe, h.entries[0]?.sets ?? null, {
+    counterweight: ex?.counterweight,
+    daysSince: daysBetween(h.startedAt, s.startedAt ?? now()),
+    note: skippedNote(h.skipped),
+    history: h.entries.map((x) => x.sets),
+  })
+  return t ? { ...t, programRev: slot.planVersion } : null
 }
 
 /** Zdanie do „dlaczego”: co pominięto, licząc cel. */
@@ -412,7 +463,9 @@ export async function startSession(plan: Plan | undefined, dayId: string | null)
     const prev = await previousEntry(item.exerciseId, session.sortKey)
     const ex = names.get(item.exerciseId)
     // wariant zostaje do zmiany; bez historii — z planu, potem domyślny z biblioteki
-    entries.push(newEntry(session, item.exerciseId, ex?.name, i, prev?.variant ?? item.variant ?? ex?.defaultVariant ?? null))
+    const fresh = newEntry(session, item.exerciseId, ex?.name, i, prev?.variant ?? item.variant ?? ex?.defaultVariant ?? null)
+    if (item.role?.trim()) fresh.role = item.role.trim()          // P4: rola pozycji idzie do sesji
+    entries.push(fresh)
   }
   await closeOpenSessions(Date.now(), true)
   await db.transaction('rw', db.sessions, db.entries, async () => {
@@ -592,10 +645,21 @@ type EntryPatch = Partial<Pick<Entry, 'sets' | 'variant' | 'events' | 'note' | '
  * W trwającej sesji to zwykłe notowanie. W zakończonej = poprawka → wpis w historii zmian.
  */
 export async function updateEntry(id: string, patch: EntryPatch, reason?: string): Promise<Entry> {
+  // P3: cel na dziś zapisuje się przy pierwszej wpisanej serii trwającej sesji (liczony poza transakcją — czyta plan i bibliotekę)
+  let target: EntryTarget | null | undefined
+  if (patch.sets && doneSets(patch.sets.filter((x) => x.kind !== 'warmup')).length) {
+    const e0 = await db.entries.get(id)
+    const s0 = e0 ? await db.sessions.get(e0.sessionId) : undefined
+    if (e0 && s0 && !s0.endedAt && s0.source === 'app' && e0.target === undefined && e0.mode !== 'text') {
+      const t = await targetFor(e0, s0)
+      target = t ? { reps: t.reps, sets: t.sets, kg: t.kg, status: t.status, rule: t.rule, why: t.why, programRev: t.programRev ?? null } : null
+    }
+  }
   return db.transaction('rw', db.entries, db.sessions, db.changes, async () => {
     const e = await db.entries.get(id)
     if (!e) throw new Error('Brak ćwiczenia')
     const next: Entry = { ...e, ...patch, updatedAt: now() }
+    if (target !== undefined && e.target === undefined) next.target = target
     if (patch.sets) {
       const prev = await previousEntry(next.exerciseId, e.sortKey)
       next.sets = applyChecks(trimSets(patch.sets), prev?.sets ?? null)
@@ -831,7 +895,7 @@ export async function exportAll(): Promise<Dump> {
 export async function importAll(raw: unknown): Promise<{ sessions: number; entries: number; exercises: number; plans: number; measurements: number; phases: number }> {
   const dump = raw as Dump
   const schema = (raw as { schema?: string } | null)?.schema
-  if (schema === 'trener.program/1' || schema === 'trener.program/2') throw new Error('To plik planu, a nie kopia danych. Wczytasz go w Plan → Wczytaj plan z pliku.')
+  if (typeof schema === 'string' && schema.startsWith('trener.program/')) throw new Error('To plik planu, a nie kopia danych. Wczytasz go w Plan → Wczytaj plan z pliku.')
   if (!dump || dump.format !== FORMAT || !dump.data) throw new Error('To nie jest plik eksportu notatnika.')
   const d = dump.data
   const counts = { sessions: 0, entries: 0, exercises: 0, plans: 0, measurements: 0, phases: 0 }
@@ -893,9 +957,9 @@ export async function identity(): Promise<Identity> {
   return { userId: await getSetting('userId', 'local'), deviceId }
 }
 
-/** Eksport w formacie wymiany (kontrakty trener.session/3 i trener.program/2). Bez usuniętych. */
+/** Eksport w formacie wymiany (kontrakty trener.session/4 i trener.program/3). Bez usuniętych. */
 /**
- * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/2` — bieżąca wersja planu.
+ * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/3` — bieżąca wersja planu.
  * Bez sesji, bez pomiarów, bez historii wersji.
  */
 export async function planFile(lineageId: string): Promise<{ name: string; doc: ContractProgram }> {
@@ -915,19 +979,29 @@ export interface PlanImport { plan: Plan; exercises: number; created: string[] }
 export async function importPlanFile(raw: unknown): Promise<PlanImport> {
   const doc = raw as Partial<ContractProgram> & { format?: string }
   if (doc?.format === 'trener.export/1') throw new Error('To kopia wszystkich danych, nie pojedynczy plan. Wczytasz ją w Ustawieniach.')
-  if (doc?.schema !== 'trener.program/1' && doc?.schema !== 'trener.program/2') throw new Error('To nie jest plik planu.')
+  if (!['trener.program/1', 'trener.program/2', 'trener.program/3'].includes(doc?.schema ?? '')) throw new Error('To nie jest plik planu.')
   if (!Array.isArray(doc.days) || !doc.days.every((d) => Array.isArray(d?.exercises))) throw new Error('Plik planu jest uszkodzony: brak treningów.')
   const names = new Set<string>()
+  // /3: sposób zapisu i odciążenie z pliku — tylko dla ćwiczeń, których jeszcze nie ma (usterka 10)
+  const modes = new Map<string, { mode: ExerciseMode; counterweight: boolean }>()
+  const take = (n: string, m: string | null | undefined, cw: boolean | null | undefined) => {
+    if (!modes.has(n) && (m === 'weight' || m === 'bodyweight' || m === 'assist')) modes.set(n, { mode: m, counterweight: m === 'weight' && !!cw })
+  }
   for (const d of doc.days) for (const x of d.exercises) {
     if (!x?.name?.trim()) throw new Error('Plik planu jest uszkodzony: ćwiczenie bez nazwy.')
     names.add(x.name)
-    for (const a of x.alternatives ?? []) if (a?.name?.trim()) names.add(a.name)
+    take(x.name, x.exercise_mode, x.counterweight)
+    for (const a of x.alternatives ?? []) if (a?.name?.trim()) { names.add(a.name); take(a.name, a.exercise_mode, a.counterweight) }
   }
   const before = new Set((await db.exercises.toArray()).map((e) => e.id))
   const ids = new Map<string, string>()
   const created: string[] = []
   for (const n of names) {
-    const ex = await ensureExercise(n)
+    const m = modes.get(n)
+    let ex = await ensureExercise(n, m?.mode ?? 'weight')
+    if (!before.has(ex.id) && m?.counterweight && !ex.counterweight) {
+      ex = await saveExercise(ex.id, { name: ex.name, mode: ex.mode ?? 'weight', counterweight: true, levels: ex.levels, defaultVariant: ex.defaultVariant ?? null, note: ex.note ?? null })
+    }
     ids.set(n, ex.id)
     if (!before.has(ex.id) && !created.includes(ex.name)) created.push(ex.name)
   }
