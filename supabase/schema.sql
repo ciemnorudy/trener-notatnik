@@ -45,7 +45,7 @@ create or replace view public.session_latest with (security_invoker = true) as
   from public.session_revisions
   order by user_id, id, rev desc;
 
--- ---------- programy: trener.program/1–3 (/3: reguła progresji, rola, recepta alternatywy — 26.12) ----------
+-- ---------- programy: trener.program/1–4 (/3: reguła progresji, rola, recepta alternatywy — 26.12; /4: reguła planu — 29.12) ----------
 create table if not exists public.program_revisions (
   user_id     uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   id          text        not null,
@@ -55,17 +55,17 @@ create table if not exists public.program_revisions (
   received_at timestamptz not null default now(),
   primary key (user_id, id, rev),
   constraint program_doc_matches check (
-    doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3')
+    doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3', 'trener.program/4')
     and doc ->> 'id' = id
     and (doc ->> 'rev')::int = rev
     and doc ->> 'user_id' = user_id::text
   )
 );
 create index if not exists program_revisions_received on public.program_revisions (user_id, received_at);
--- migracja /1 → /2 → /3 dla bazy założonej wcześniej (idempotentna)
+-- migracja /1 → /2 → /3 → /4 dla bazy założonej wcześniej (idempotentna)
 alter table public.program_revisions drop constraint if exists program_doc_matches;
 alter table public.program_revisions add constraint program_doc_matches check (
-  doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3')
+  doc ->> 'schema' in ('trener.program/1', 'trener.program/2', 'trener.program/3', 'trener.program/4')
   and doc ->> 'id' = id
   and (doc ->> 'rev')::int = rev
   and doc ->> 'user_id' = user_id::text
@@ -102,7 +102,7 @@ create table if not exists public.exercise_revisions (
     and doc ->> 'user_id' = user_id::text
   )
 );
--- migracja /1 → /2 → /3 dla bazy założonej wcześniej (idempotentna)
+-- migracja /1 → /2 → /3 → /4 dla bazy założonej wcześniej (idempotentna)
 alter table public.exercise_revisions drop constraint if exists exercise_doc_matches;
 alter table public.exercise_revisions add constraint exercise_doc_matches check (
   doc ->> 'schema' in ('trener.exercise/1', 'trener.exercise/2', 'trener.exercise/3')

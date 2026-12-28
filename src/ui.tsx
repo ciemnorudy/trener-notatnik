@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './db'
 
@@ -105,16 +105,24 @@ export function download(name: string, content: string, type: string) {
 // ---------- panel od dołu ekranu (podgląd sesji, menu serii, wpis liczb) ----------
 
 export function BottomSheet({ title, aside, onClose, children }: { title: ReactNode; aside?: ReactNode; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const titleId = useId()
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     document.addEventListener('keydown', k)
     return () => document.removeEventListener('keydown', k)
   }, [onClose])
+  // fokus do panelu przy otwarciu (czytnik ekranu zaczyna od tytułu), po zamknięciu wraca tam, skąd go otwarto
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    if (!box.current?.contains(document.activeElement)) box.current?.focus()   // pole z autoFocus w środku zostaje z fokusem
+    return () => before?.focus?.()
+  }, [])
   return (
     <div className="bs-wrap" onClick={onClose}>
-      <div className="bs" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} tabIndex={-1} className="bs" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(e) => e.stopPropagation()}>
         <div className="bs-grab" aria-hidden />
-        <div className="row bs-head"><h3 style={{ margin: 0 }}>{title}</h3>{aside && <span className="sub">{aside}</span>}</div>
+        <div className="row bs-head"><h3 id={titleId} style={{ margin: 0 }}>{title}</h3>{aside && <span className="sub">{aside}</span>}</div>
         {children}
       </div>
     </div>

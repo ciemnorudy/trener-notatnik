@@ -37,6 +37,17 @@ export interface Progression {
   fail?: { after: number; action: FailAction } | null
   historyKey?: 'exercise' | 'variant' | 'slot'
   breakDays?: number | null
+  /** program/4, ladder bez własnych szczebli: o ile powtórzeń rośnie cel na trening (brak = 1). */
+  repStep?: number | null
+  /** program/4: weakest — przyrost w najsłabszej serii (brak = weakest); all — wszystkie serie naraz. */
+  spread?: 'weakest' | 'all' | null
+}
+
+/** program/4: reguła planu, którą dziedziczy każda pozycja bez własnej `progression`. */
+export interface PlanRuleDefault {
+  progression: Progression
+  /** Skok reguły planu; pozycja z własnym `stepKg` zachowuje swój. */
+  stepKg?: number | null
 }
 
 /** Recepta: wspólna dla pozycji i alternatywy (P5). */
@@ -87,6 +98,8 @@ export interface Plan {
   status?: 'active' | 'archived'
   /** Q5: opis i zasady planu (bloku), wolny tekst. */
   description?: string
+  /** program/4: domyślna progresja planu. Brak = prosta progresja (+1 powtórzenie w najsłabszej serii). */
+  defaultRule?: PlanRuleDefault | null
 }
 
 export interface Session {

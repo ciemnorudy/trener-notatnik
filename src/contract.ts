@@ -1,8 +1,8 @@
-import type { Entry, EntryTarget, Exercise, FailAction, Measurement, Phase, PhaseStatus, PhaseType, Plan, PlanAlt, PlanDay, Progression, Recipe, Session, SetKind, SetRow } from './db'
+import type { Entry, EntryTarget, Exercise, FailAction, Measurement, Phase, PhaseStatus, PhaseType, Plan, PlanAlt, PlanDay, PlanRuleDefault, Progression, Recipe, Session, SetKind, SetRow } from './db'
 
 /**
  * Format wymiany: dokumenty zgodne z kontraktami z ../docs/contracts/
- * (trener.session/4, trener.program/3; odczyt także starszych). Czyste funkcje, bez bazy.
+ * (trener.session/4, trener.program/4; odczyt także starszych). Czyste funkcje, bez bazy.
  * Model wewnętrzny aplikacji może się różnić; na zewnątrz wychodzi tylko to.
  */
 
@@ -80,6 +80,8 @@ export interface ContractProgression {
   fail?: { after: number; action: ContractFailAction } | null
   history_key?: 'exercise' | 'variant' | 'slot'
   break_days?: number | null
+  rep_step?: number | null                       // /4
+  spread?: 'weakest' | 'all' | null              // /4
 }
 export interface ContractPrescription {
   sets: number | null
@@ -96,7 +98,7 @@ export interface ContractPrescription {
 type ContractMode = 'weight' | 'bodyweight' | 'assist' | null
 
 export interface ContractProgram {
-  schema: 'trener.program/1' | 'trener.program/2' | 'trener.program/3'   // zapis: /3; odczyt: wszystkie (Q6)
+  schema: 'trener.program/1' | 'trener.program/2' | 'trener.program/3' | 'trener.program/4'   // zapis: /4; odczyt: wszystkie (Q6)
   id: string
   user_id: string
   rev: number
@@ -107,6 +109,7 @@ export interface ContractProgram {
   active_to: string | null
   note: string | null
   description?: string | null      // /2: wymagane
+  default_progression?: { progression: ContractProgression; step_kg?: number | null } | null   // /4
   days: {
     order: number
     label: string
@@ -240,6 +243,8 @@ function toProgression(p: Progression | null | undefined): ContractProgression |
   if (p.type === 'sum') out.sum_target = p.sumTarget ?? null
   if (p.type === 'staged') { out.stages = [...(p.stages ?? [])]; out.on_exhaust = p.onExhaust ? act(p.onExhaust) : null }
   out.fail = p.fail ? { after: p.fail.after, action: act(p.fail.action) } : null
+  if (p.type === 'ladder' && p.repStep != null && p.repStep !== 1) out.rep_step = p.repStep
+  if (p.type === 'ladder' && p.spread) out.spread = p.spread
   return out
 }
 
@@ -250,7 +255,15 @@ function fromProgression(p: ContractProgression | null | undefined): Progression
     type: p.type, succNeeded: p.succ_needed ?? null, sumTarget: p.sum_target ?? null, stages: p.stages ? [...p.stages] : null,
     onExhaust: p.on_exhaust ? act(p.on_exhaust) : null, fail: p.fail ? { after: p.fail.after, action: act(p.fail.action) } : null,
     historyKey: p.history_key ?? 'exercise', breakDays: p.break_days ?? null,
+    ...(p.rep_step != null ? { repStep: p.rep_step } : {}), ...(p.spread ? { spread: p.spread } : {}),
   }
+}
+
+/** /4: reguła planu z dokumentu; starsze wersje jej nie znają (null). */
+export function fromContractDefault(doc: Pick<ContractProgram, 'default_progression'>): PlanRuleDefault | null {
+  const d = doc.default_progression
+  const progression = d ? fromProgression(d.progression) : null
+  return progression ? { progression, stepKg: d!.step_kg ?? null } : null
 }
 
 function toPrescription(it: Recipe): ContractPrescription | null {
@@ -291,7 +304,7 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
       // Status w tej wersji (brak = aktywny: dane sprzed wielu planów)
       const archived = p.status === 'archived'
       out.push({
-        schema: 'trener.program/3',
+        schema: 'trener.program/4',
         id,
         user_id: who.userId,
         rev: i + 1,
@@ -302,6 +315,7 @@ export function toContractPrograms(plans: Plan[], names: Map<string, Exercise>, 
         active_to: archived ? p.createdAt.slice(0, 10) : null,
         note: blank(p.reason),
         description: blank(p.description),
+        default_progression: p.defaultRule ? { progression: toProgression(p.defaultRule.progression)!, step_kg: p.defaultRule.stepKg ?? null } : null,
         days: p.days.map((d, di) => ({
           order: di,
           label: d.name,

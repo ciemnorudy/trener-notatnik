@@ -6,7 +6,7 @@ import addFormatsModule from 'ajv-formats'
 import { db, useDatabase, type Progression, type SetRow } from './db'
 import * as data from './data'
 import { fromContractDays, fromContractSession, toContractSession } from './contract'
-import { applyChecks, incomplete, parseStages, slotCount, watermark, withPerSet, progressionPreview, progressionTarget, ruleSets, type SlotPlan } from './logic'
+import { applyChecks, incomplete, parseStages, slotCount, watermark, withPerSet, rulePreview, progressionTarget, ruleSets, type SlotPlan } from './logic'
 
 const Ajv2020 = ((Ajv2020Module as unknown as { default?: unknown }).default ?? Ajv2020Module) as typeof Ajv2020Module
 const addFormats = ((addFormatsModule as unknown as { default?: unknown }).default ?? addFormatsModule) as typeof addFormatsModule
@@ -207,12 +207,12 @@ describe('prosta progresja: +1 powtórzenie na trening, skok gdy wszystkie serie
   })
 })
 
-describe('podgląd prostej progresji w edytorze planu', () => {
+describe('podgląd reguły w panelu progresji', () => {
+  const txt = (x: SlotPlan, cw = false, mode: 'weight' | 'bodyweight' = 'weight') => rulePreview(x, { counterweight: cw, mode }).map((l) => l.text)
   it('od dołu przedziału do skoku, tym samym kodem co kratki', () => {
-    expect(progressionPreview({ sets: 2, reps: '4–6', stepKg: 2.5 })).toEqual(['4, 4', '5, 4', '5, 5', '6, 5', '6, 6', '+2,5 kg: 4, 4'])
-    expect(progressionPreview({ sets: 2, reps: '4–5', stepKg: 5 }, true)).toEqual(['4, 4', '5, 4', '5, 5', '−5 kg: 4, 4'])
-    expect(progressionPreview({ sets: 2, reps: '4–5', stepText: 'lżejsza guma' })).toEqual(['4, 4', '5, 4', '5, 5', 'dalej: lżejsza guma'])
-    expect(progressionPreview({ sets: 3, reps: '4–6', ladder: ['3x4', '3x6'] })).toEqual([])
+    expect(txt({ sets: 2, reps: '4–6', stepKg: 2.5 })).toEqual(['4, 4', '5, 4', '5, 5', '6, 5', '6, 6', '+2,5 kg: 4, 4'])
+    expect(txt({ sets: 2, reps: '4–5', stepKg: 5 }, true)).toEqual(['4, 4', '5, 4', '5, 5', '−5 kg: 4, 4'])
+    expect(txt({ sets: 2, reps: '4–5', stepText: 'lżejsza guma' })).toEqual(['4, 4', '5, 4', '5, 5', 'dalej: lżejsza guma'])
   })
 })
 
@@ -223,7 +223,7 @@ describe('poprawki po przeglądzie (28.12)', () => {
     expect(withPerSet({ reps: 6, kg: 82.5, status: 'hold' as const }, calc).perSet).toBeUndefined()
   })
   it('podgląd dla ćwiczenia bez kg nie obiecuje skoku; odciążenie 0 kg kończy się na górze, bez pętli', () => {
-    expect(progressionPreview({ sets: 1, reps: '4–5', stepKg: 2.5 }, false, 'bodyweight').at(-1)).toBe('góra — bez skoku zostajesz')
+    expect(rulePreview({ sets: 1, reps: '4–5', stepKg: 2.5 }, { mode: 'bodyweight' }).at(-1)?.text).toBe('góra — bez skoku zostajesz')
     expect(progressionTarget('weight', { sets: 2, reps: '4–5', stepKg: 5 }, S(0, 5, 5), { counterweight: true })).toMatchObject({ status: 'top', kg: 0 })
   })
 })

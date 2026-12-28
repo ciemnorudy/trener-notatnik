@@ -1,8 +1,8 @@
-import { db, type Change, type Entry, type EntryTarget, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type PlanItem, type Recipe, type Session, type SetRow } from './db'
-import { AUTO_CLOSE_H, applyChecks, daysBetween, doneSets, fmtDate, hasSetData, incomplete, levelKey, now, progressionTarget, slug, uid, type Target } from './logic'
+import { db, type Change, type Entry, type EntryTarget, type Exercise, type ExerciseMode, type MeasureValue, type Measurement, type Phase, type Plan, type PlanDay, type PlanItem, type PlanRuleDefault, type Recipe, type Session, type SetRow } from './db'
+import { AUTO_CLOSE_H, applyChecks, daysBetween, doneSets, fmtDate, hasSetData, incomplete, levelKey, now, progressionTarget, slug, uid, withPlanRule, type Target } from './logic'
 import { applyDiffs, draftItems, foldName, sessionPlanDiff, type PlanDiff, type SetupDraft } from './setup'
 import { suspects } from './metrics'
-import { fromContractDays, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
+import { fromContractDays, fromContractDefault, toContractPrograms, toContractSession, type ContractExport, type ContractProgram, type Identity } from './contract'
 
 /** Operacje na danych. Jedyne miejsce zapisu do bazy. */
 
@@ -195,6 +195,7 @@ async function addVersion(prev: Plan | undefined, patch: Partial<Plan>, reason: 
     days: prev?.days ?? [],
     status: prev?.status ?? 'active',
     description: prev?.description ?? '',
+    defaultRule: prev?.defaultRule ?? null,
     ...patch,
     version: (prev?.version ?? 0) + 1,
     createdAt: ts,
@@ -212,14 +213,16 @@ async function addVersion(prev: Plan | undefined, patch: Partial<Plan>, reason: 
 /**
  * Zapis planu = nowa wersja; poprzednia zostaje w historii.
  * lineageId: undefined = aktywny plan, null = nowy plan (aktywny tylko, gdy żadnego aktywnego nie ma).
+ * description i defaultRule: undefined = bez zmian względem poprzedniej wersji.
  */
-export async function savePlan(name: string, days: PlanDay[], reason?: string, lineageId?: string | null, description?: string): Promise<Plan> {
+export async function savePlan(name: string, days: PlanDay[], reason?: string, lineageId?: string | null, description?: string, defaultRule?: PlanRuleDefault | null): Promise<Plan> {
   return db.transaction('rw', db.plans, db.changes, async () => {
     const active = await currentPlan()
     const prev = lineageId === undefined ? active : lineageId === null ? undefined : await planById(lineageId)
     const status = prev?.status ?? (active ? 'archived' : 'active')
     const patch: Partial<Plan> = { name: name.trim() || 'Mój plan', days, status }
     if (description !== undefined) patch.description = description.trim()
+    if (defaultRule !== undefined) patch.defaultRule = defaultRule
     return addVersion(prev, patch, reason)
   })
 }
@@ -248,7 +251,7 @@ export async function duplicatePlan(lineageId: string, name: string): Promise<Pl
   return db.transaction('rw', db.plans, db.changes, async () => {
     const src = await planById(lineageId)
     if (!src) throw new Error('Nie ma takiego planu')
-    return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived', description: src.description ?? '' }, `kopia planu „${src.name}”`)
+    return addVersion(undefined, { name: name.trim() || `${src.name} (kopia)`, days: src.days.map(copyDay), status: 'archived', description: src.description ?? '', defaultRule: src.defaultRule ? structuredClone(src.defaultRule) : null }, `kopia planu „${src.name}”`)
   })
 }
 
@@ -385,13 +388,15 @@ export async function slotFor(s: Pick<Session, 'planId' | 'dayId'>, exerciseId: 
   if (!s.planId) return null
   const plan = await db.plans.get(s.planId)
   const items = plan?.days.find((d) => d.id === s.dayId)?.items ?? []
+  // program/4: pozycja bez własnej reguły liczy cel według reguły planu
+  const def = plan?.defaultRule ?? null
   const main = items.find((i) => i.exerciseId === exerciseId)
-  if (main) return { item: main, alt: false, recipe: main, planVersion: plan?.version ?? null }
+  if (main) return { item: main, alt: false, recipe: withPlanRule(main, def), planVersion: plan?.version ?? null }
   const via = items.find((i) => i.alternatives?.some((a) => a.exerciseId === exerciseId))
   if (!via) return null
   const a = via.alternatives!.find((x) => x.exerciseId === exerciseId)!
   const own = a.sets != null || !!a.reps?.trim() || !!a.ladder?.length || a.progression != null
-  return { item: via, alt: true, recipe: own ? a : null, planVersion: plan?.version ?? null }
+  return { item: via, alt: true, recipe: own ? withPlanRule(a, def) : null, planVersion: plan?.version ?? null }
 }
 
 /**
@@ -957,9 +962,9 @@ export async function identity(): Promise<Identity> {
   return { userId: await getSetting('userId', 'local'), deviceId }
 }
 
-/** Eksport w formacie wymiany (kontrakty trener.session/4 i trener.program/3). Bez usuniętych. */
+/** Eksport w formacie wymiany (kontrakty trener.session/4 i trener.program/4). Bez usuniętych. */
 /**
- * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/3` — bieżąca wersja planu.
+ * Przekazanie planu (F6.1, D4 „na teraz”): jeden dokument `trener.program/4` — bieżąca wersja planu.
  * Bez sesji, bez pomiarów, bez historii wersji.
  */
 export async function planFile(lineageId: string): Promise<{ name: string; doc: ContractProgram }> {
@@ -979,7 +984,7 @@ export interface PlanImport { plan: Plan; exercises: number; created: string[] }
 export async function importPlanFile(raw: unknown): Promise<PlanImport> {
   const doc = raw as Partial<ContractProgram> & { format?: string }
   if (doc?.format === 'trener.export/1') throw new Error('To kopia wszystkich danych, nie pojedynczy plan. Wczytasz ją w Ustawieniach.')
-  if (!['trener.program/1', 'trener.program/2', 'trener.program/3'].includes(doc?.schema ?? '')) throw new Error('To nie jest plik planu.')
+  if (!['trener.program/1', 'trener.program/2', 'trener.program/3', 'trener.program/4'].includes(doc?.schema ?? '')) throw new Error('To nie jest plik planu.')
   if (!Array.isArray(doc.days) || !doc.days.every((d) => Array.isArray(d?.exercises))) throw new Error('Plik planu jest uszkodzony: brak treningów.')
   const names = new Set<string>()
   // /3: sposób zapisu i odciążenie z pliku — tylko dla ćwiczeń, których jeszcze nie ma (usterka 10)
@@ -1019,7 +1024,7 @@ export async function importPlanFile(raw: unknown): Promise<PlanImport> {
   const taken = new Set((await latestPlans()).map((p) => p.name.trim().toLowerCase()))
   const base = (doc.name ?? '').trim() || 'Wczytany plan'
   const name = taken.has(base.toLowerCase()) ? `${base} (wczytany)` : base
-  const plan = await savePlan(name, days, 'wczytany z pliku', null, doc.description ?? '')
+  const plan = await savePlan(name, days, 'wczytany z pliku', null, doc.description ?? '', fromContractDefault(plain))
   return { plan, exercises: names.size, created }
 }
 

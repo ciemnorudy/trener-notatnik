@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import * as data from '../data'
-import type { Exercise, ExerciseMode, PlanDay, PlanItem } from '../db'
-import { fmtDate, fmtNum, parseNum, progressionPreview, repsRange } from '../logic'
+import type { Exercise, ExerciseMode, PlanDay, PlanItem, PlanRuleDefault, Recipe } from '../db'
+import { fmtDate, fmtNum, repsRange } from '../logic'
 import { go, useToast } from '../ui'
 import { ExerciseAdder } from './SetupParts'
-import { ruleLine } from './PlanRule'
+import { KINDS, ruleChip, ruleKind } from './PlanRule'
+import { ProgressionSheet } from './ProgressionSheet'
 
 /** Niezapisane zmiany przeżywają przejście do innej zakładki (np. do biblioteki ćwiczeń). */
-const drafts = new Map<string, { name: string; days: PlanDay[]; description: string }>()
+const drafts = new Map<string, { name: string; days: PlanDay[]; description: string; rule: PlanRuleDefault | null }>()
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const nextLabel = (days: PlanDay[]) => [...LETTERS].find((l) => !days.some((d) => d.name.trim().toUpperCase() === l)) ?? `${days.length + 1}`
@@ -27,6 +28,9 @@ export default function PlanEdit({ id }: { id: string }) {
   const [altAdd, setAltAdd] = useState('')
   const [reason, setReason] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  /** program/4: reguła planu (szkic) i otwarty panel progresji — planu albo pozycji. */
+  const [rule, setRule] = useState<PlanRuleDefault | null>(null)
+  const [sheet, setSheet] = useState<{ di: number; ii: number } | 'plan' | null>(null)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   /** B22: błąd przy polu, którego dotyczy — nazwa planu albo konkretny trening. */
@@ -37,23 +41,26 @@ export default function PlanEdit({ id }: { id: string }) {
   useEffect(() => {
     if (plan === undefined || days !== null) return
     const d = drafts.get(id)
-    if (d) { setName(d.name); setDays(d.days); setDescription(d.description); return }
+    if (d) { setName(d.name); setDays(d.days); setDescription(d.description); setRule(d.rule); return }
     setName(plan?.name ?? '')
     setDescription(plan?.description ?? '')
+    setRule(plan?.defaultRule ?? null)
     setDays(plan ? structuredClone(plan.days) : [data.newDay('A'), data.newDay('B')])
   }, [plan, days, id])
 
   useEffect(() => {
     if (days === null) return
     const clean = JSON.stringify(days) === JSON.stringify(plan?.days ?? null) && name === (plan?.name ?? '') && description === (plan?.description ?? '')
+      && JSON.stringify(rule) === JSON.stringify(plan?.defaultRule ?? null)
     if (clean) drafts.delete(id)
-    else drafts.set(id, { name, days, description })
-  }, [name, days, description, plan, id])
+    else drafts.set(id, { name, days, description, rule })
+  }, [name, days, description, rule, plan, id])
 
   if (days === null || plan === undefined) return null
   if (!isNew && !plan) return <div className="panel empty">Nie ma takiego planu. <a href="#/plan">Wróć do planów</a></div>
 
   const dirty = isNew || JSON.stringify(days) !== JSON.stringify(plan?.days) || name !== plan?.name || description !== (plan?.description ?? '')
+    || JSON.stringify(rule) !== JSON.stringify(plan?.defaultRule ?? null)
   const active = !!plan && current?.id === plan.id
   const exName = (exId: string) => exercises?.get(exId)?.name ?? exId
 
@@ -117,7 +124,7 @@ export default function PlanEdit({ id }: { id: string }) {
     const dup = days.find((d, i) => labels.findIndex((l) => l.toLowerCase() === d.name.trim().toLowerCase()) !== i)
     if (dup) return setFieldErr({ at: dup.id, text: `Nazwa „${dup.name.trim()}” jest już w planie. Nazwy treningów muszą się różnić.` })
     const clean = days.map((d) => ({ ...d, name: d.name.trim() }))
-    const p = await data.savePlan(name, clean, reason.trim() || undefined, isNew ? null : id, description)
+    const p = await data.savePlan(name, clean, reason.trim() || undefined, isNew ? null : id, description, rule)
     drafts.delete(id)
     setReason('')
     if (isNew) {
@@ -133,6 +140,7 @@ export default function PlanEdit({ id }: { id: string }) {
     if (isNew) return go('/plan')
     setName(plan!.name)
     setDescription(plan!.description ?? '')
+    setRule(plan!.defaultRule ?? null)
     setDays(structuredClone(plan!.days))
     setErr(null)
   }
@@ -160,8 +168,15 @@ export default function PlanEdit({ id }: { id: string }) {
         <textarea className="field" rows={description ? 3 : 2} value={description} onChange={(e) => setDescription(e.target.value)}
           placeholder="np. Dokładam, gdy wszystkie serie robocze dojdą do góry; po skoku zaczynam od dołu." />
       </label>
+      <div className="panel planrule" style={{ maxWidth: 720 }}>
+        <div className="lbl"><span>Progresja w tym planie<small> · dotyczy ćwiczeń z „Jak w planie”</small></span></div>
+        <button type="button" className="rulechip" onClick={() => setSheet('plan')}>
+          <b>{KINDS[ruleKind({ progression: rule?.progression ?? null }, false)].name}</b>
+          {rule?.stepKg != null && <> · skok {fmtNum(rule.stepKg)} kg</>} ›
+        </button>
+      </div>
       <p className="sub" style={{ margin: 0 }}>
-        Treningi robisz po kolei: po {days[0]?.name || 'A'} aplikacja podpowie {days[1]?.name || 'następny'}. Serie, przedział powtórzeń i skok są regułą progresji:
+        Treningi robisz po kolei: po {days[0]?.name || 'A'} aplikacja podpowie {days[1]?.name || 'następny'}. Pod każdym ćwiczeniem jest jego reguła progresji:
         na sali podpowiedź w kratkach pokazuje cel na dziś wyliczony z tej reguły i z ostatniej sesji.
       </p>
 
@@ -185,10 +200,9 @@ export default function PlanEdit({ id }: { id: string }) {
             {d.items.map((it, ii) => {
               const key = `${d.id}:${ii}`
               const more = open === key
-              const RULE: Record<string, string> = { linear: 'liniowa', sum: 'suma', staged: 'schematy', none: 'bez reguły' }
-              const extra = [it.role && `rola: ${it.role}`, it.progression && RULE[it.progression.type], it.progression?.fail && 'reakcja na porażkę', it.rir && `RIR ${it.rir}`,
-                it.stepKg != null ? `skok ${fmtNum(it.stepKg)} kg` : it.stepText && `skok: ${it.stepText}`,
+              const extra = [it.role && `rola: ${it.role}`, it.rir && `RIR ${it.rir}`,
                 it.variant, it.note, it.alternatives?.length && `alt.: ${it.alternatives.map((a) => exName(a.exerciseId)).join(', ')}`].filter(Boolean).join(' · ')
+              const chip = ruleChip(it, rule)
               const ex = exercises?.get(it.exerciseId)
               const cw = !!ex?.counterweight
               const range = repsRange(it.reps)
@@ -199,10 +213,8 @@ export default function PlanEdit({ id }: { id: string }) {
                 const a = lo.replace(/\D/g, ''), b = hi.replace(/\D/g, '')
                 updItem(di, ii, { reps: a || b ? `${a}–${b}` : null })
               }
-              const preview = progressionPreview(it, cw, ex?.mode)
-              const step = it.stepKg != null ? fmtNum(it.stepKg) : it.stepText ?? ''
-              // ustawienia spoza prostej progresji (z wcześniejszej wersji edytora albo z pliku) — widoczne, do usunięcia jednym przyciskiem
-              const old = [it.progression && 'reguła progresji', it.ladder?.length && `szczeble ${it.ladder.join(', ')}`, it.role && `rola „${it.role}”`,
+              // ustawienia spoza panelu progresji (z wcześniejszej wersji edytora albo z pliku) — widoczne, do usunięcia jednym przyciskiem
+              const old = [it.role && `rola „${it.role}”`,
                 it.rir && `RIR ${it.rir}`, (it.alternatives ?? []).some((a) => a.sets != null || a.reps || a.stepKg != null || a.stepText || a.progression) && 'recepta alternatywy',
               ].filter((x): x is string => !!x)
               return (
@@ -222,28 +234,18 @@ export default function PlanEdit({ id }: { id: string }) {
                       aria-label={ex?.mode === 'assist' ? 'Guma' : 'Ciężar startowy, kg'} onChange={(e) => updItem(di, ii, { load: e.target.value || null })} />
                   )}
                   <button className="btn small ghost morebtn" aria-expanded={more} onClick={() => setOpen(more ? null : key)}>{more ? 'Zwiń' : 'Więcej'}</button>
+                  <button type="button" className={`rulechip rowchip ${chip.own ? 'own' : ''}`} onClick={() => setSheet({ di, ii })}
+                    aria-label={`Progresja: ${chip.text}. Zmień`}>{chip.text} ›</button>
                   {it.reps && !range && <div id={`warn-${key}`} className="sub warn rowwarn">{parts ? 'Uzupełnij od i do (od nie większe niż do) — inaczej podpowiedź na sali nie policzy celu.' : `Powtórzenia „${it.reps}” to tekst — podpowiedź na sali go nie użyje. Wpisz od i do.`}</div>}
                   {more && (
                     <div className="itemmore">
-                      {/* Prosta progresja (Paweł 28.12): serie i przedział od/do są w wierszu, tu tylko skok; podgląd liczy ten sam kod co kratki na sali */}
-                      <div className="lbl wide"><span>Progresja<small> · +1 powtórzenie na trening, skok gdy wszystkie serie dojdą do góry</small></span></div>
-                      <label className="lbl">Skok<input key={`step-${step}`} className="field" placeholder={cw ? 'kg mniej odciążenia, np. 5' : 'kg, np. 2,5 — albo opis'} defaultValue={step}
-                        onBlur={(e) => {
-                          const t = e.target.value.trim(); const n = parseNum(t)
-                          updItem(di, ii, n != null && n > 0 ? { stepKg: n, stepText: null } : { stepKg: null, stepText: t || null })
-                        }} /></label>
-                      {preview.length > 0 && (
-                        <div className="lbl wide"><span>Podgląd<small> · tak podpowiedzą kratki na kolejnych treningach</small></span>
-                          <span>{preview.join(' → ')}</span>
-                        </div>
-                      )}
-                      {!preview.length && <div className="lbl wide sub">{ruleLine(it, cw)}</div>}
+                      {/* Progresja jest w panelu progresji (linijka pod ćwiczeniem); tu tylko reszta pozycji */}
                       {old.length > 0 && (
                         <div className="callout wide">
                           Ta pozycja ma ustawienia z wcześniejszej wersji: {old.join(', ')}. Na sali nadal działają i zmieniają podpowiedź.{' '}
-                          <button className="btn small" onClick={() => updItem(di, ii, { progression: null, ladder: null, role: null, rir: null,
+                          <button className="btn small" onClick={() => updItem(di, ii, { role: null, rir: null,
                             alternatives: (it.alternatives ?? []).map((a) => ({ exerciseId: a.exerciseId, variant: a.variant ?? null, note: a.note ?? null })) })}>
-                            Usuń je — zostaje prosta progresja</button>
+                            Usuń je</button>
                         </div>
                       )}
                       <label className="lbl wide">Notatka<input className="field" placeholder="np. pauza na dole, tempo 3-0-1" value={it.note ?? ''}
@@ -313,6 +315,23 @@ export default function PlanEdit({ id }: { id: string }) {
         </div>
         {!isNew && <span className="sub">Poprzednia wersja zostaje w historii. Zapisane treningi się nie zmieniają.</span>}
       </div>
+
+      {sheet === 'plan' && (
+        <ProgressionSheet scope="plan" title="cały plan" value={{ progression: rule?.progression ?? null, stepKg: rule?.stepKg ?? null }}
+          onChange={(patch) => {
+            const v: Recipe = { progression: rule?.progression ?? null, stepKg: rule?.stepKg ?? null, ...patch }
+            setRule(v.progression || v.stepKg != null ? { progression: v.progression ?? { type: 'ladder' }, stepKg: v.stepKg ?? null } : null)
+          }}
+          onClose={() => setSheet(null)} />
+      )}
+      {sheet && sheet !== 'plan' && days[sheet.di]?.items[sheet.ii] && (() => {
+        const it = days[sheet.di].items[sheet.ii]
+        const ex = exercises?.get(it.exerciseId)
+        return (
+          <ProgressionSheet scope="item" title={exName(it.exerciseId)} value={it} planRule={rule} mode={ex?.mode} counterweight={!!ex?.counterweight}
+            onChange={(patch) => updItem(sheet.di, sheet.ii, patch)} onClose={() => setSheet(null)} />
+        )
+      })()}
 
       {history.length > 1 && (
         <div className="panel" style={{ maxWidth: 560 }}>

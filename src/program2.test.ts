@@ -14,7 +14,8 @@ const read = (name: string) =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`../../docs/contracts/${name}`, import.meta.url)), 'utf-8'))
 const ajv = new Ajv2020({ allErrors: true, strict: false })
 addFormats(ajv)
-const v3 = ajv.compile(read('program.schema.json'))
+const v4 = ajv.compile(read('program.schema.json'))
+const v3 = ajv.compile(read('program-3.schema.json'))
 const v2 = ajv.compile(read('program-2.schema.json'))
 const v1 = ajv.compile(read('program-1.schema.json'))
 
@@ -61,18 +62,20 @@ describe('recepta 2.0: obliczenia w edytorze planu (Q4)', () => {
   })
 })
 
-describe('kontrakt trener.program/3 (z odczytem /1 i /2)', () => {
-  it('eksport przechodzi schemat v3: RIR, skok, alternatywy, opis; przykłady v1, v2 i v3 też', async () => {
+describe('kontrakt trener.program/4 (z odczytem /1–/3)', () => {
+  it('eksport przechodzi schemat v4: RIR, skok, alternatywy, opis; przykłady v1–v4 też', async () => {
     await recipePlan('Dokładam, gdy wszystkie serie dojdą do góry.')
     const [doc] = (await data.exportContract()).programs
-    expect(v3(doc) ? [] : v3.errors).toEqual([])
-    expect(doc.schema).toBe('trener.program/3')
+    expect(v4(doc) ? [] : v4.errors).toEqual([])
+    expect(doc.schema).toBe('trener.program/4')
     expect(doc.description).toBe('Dokładam, gdy wszystkie serie dojdą do góry.')
     const [pull, dl] = doc.days[0].exercises
     expect(pull.prescription).toMatchObject({ rir: '1–2', step_kg: null, step_text: 'ciemniejsza guma' })
     expect(pull.alternatives).toEqual([{ exercise_id: expect.any(String), name: 'Podciąganie na maszynie', default_variant: null, note: 'własny ciężar', prescription: null, exercise_mode: 'weight', counterweight: false }])
     expect(dl.prescription).toMatchObject({ rir: '2', step_kg: 5, step_text: null, load: '85' })
-    expect(v3(read('example-program.json')) ? [] : v3.errors).toEqual([])
+    expect(v4(read('example-program.json')) ? [] : v4.errors).toEqual([])
+    expect(v3(read('example-program-3.json')) ? [] : v3.errors).toEqual([])
+    expect(v4({ ...read('example-program-3.json'), schema: 'trener.program/4' }) ? [] : v4.errors).toEqual([])   // /4 jest nadzbiorem /3
     expect(v2(read('example-program-2.json')) ? [] : v2.errors).toEqual([])
     expect(v3({ ...read('example-program-2.json'), schema: 'trener.program/3' }) ? [] : v3.errors).toEqual([])   // /3 jest nadzbiorem /2
     const old = { ...read('example-program-2.json'), schema: 'trener.program/1', description: undefined }
@@ -104,7 +107,7 @@ describe('szczeble progresji w kontrakcie (buglog #6, pole ladder istnieje w pro
       { exerciseId: pull.id, ladder: ['3x8'] },
     ] }])
     const [doc] = (await data.exportContract()).programs
-    expect(v3(doc) ? [] : v3.errors).toEqual([])
+    expect(v4(doc) ? [] : v4.errors).toEqual([])
     expect(doc.days[0].exercises[0].prescription!.ladder).toEqual(['3x6', '3x8', '3x10', '3x11', '3x12'])
     expect(doc.days[0].exercises[1].prescription).not.toBeNull()          // same szczeble to już recepta
     const days = fromContractDays(doc, (l) => plan.days.find((d) => d.name === l)!.id)

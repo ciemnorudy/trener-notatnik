@@ -483,13 +483,34 @@ describe('synchronizacja recepty (trener.program/2)', () => {
       { exerciseId: pull.id, sets: 2, reps: '8–12', rir: '1–2', stepKg: 2.5, alternatives: [{ exerciseId: alt.id, variant: null, note: null }] },
     ] }], undefined, null, 'Zasady bloku')
     await syncNow(srv.remote('u1'))
-    expect(srv.programs.map((r) => r.doc.schema)).toEqual(['trener.program/3'])
+    expect(srv.programs.map((r) => r.doc.schema)).toEqual(['trener.program/4'])
     dev.desk()
     await syncNow(srv.remote('u1'))
     const p = (await data.currentPlan())!
     expect(p.description).toBe('Zasady bloku')
     expect(p.days[0].items[0]).toMatchObject({ rir: '1–2', stepKg: 2.5, stepText: null, alternatives: [{ exerciseId: alt.id }] })
     expect((await db.exercises.get(alt.id))?.name).toBe('Podciąganie na maszynie')
+  })
+
+  it('/4: reguła planu i ustawienia „Własnej” przechodzą na drugie urządzenie i liczą tam cel', async () => {
+    const srv = new MemoryServer()
+    const dev = devices()
+    dev.phone()
+    const sq = await data.ensureExercise('Przysiad')
+    const dl = await data.ensureExercise('Martwy ciąg')
+    await data.savePlan('FBW', [{ ...data.newDay('A'), items: [
+      { exerciseId: sq.id, sets: 3, reps: '4–6' },
+      { exerciseId: dl.id, sets: 3, reps: '4–6', stepKg: 5, progression: { type: 'ladder', repStep: 2, spread: 'all' } },
+    ] }], undefined, null, '', { progression: { type: 'linear' }, stepKg: 2.5 })
+    await syncNow(srv.remote('u1'))
+    expect(srv.programs[0].doc.default_progression).toMatchObject({ progression: { type: 'linear' }, step_kg: 2.5 })
+    dev.desk()
+    await syncNow(srv.remote('u1'))
+    const p = (await data.currentPlan())!
+    expect(p.defaultRule).toMatchObject({ progression: { type: 'linear' }, stepKg: 2.5 })
+    expect(p.days[0].items[1].progression).toMatchObject({ type: 'ladder', repStep: 2, spread: 'all' })
+    const slot = await data.slotFor({ planId: p.id, dayId: p.days[0].id }, sq.id)
+    expect(slot?.recipe).toMatchObject({ progression: { type: 'linear' }, stepKg: 2.5 })
   })
 })
 

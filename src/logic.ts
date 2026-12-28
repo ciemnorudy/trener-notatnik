@@ -1,4 +1,4 @@
-import type { Entry, Progression, Session, SetRow } from './db'
+import type { Entry, PlanRuleDefault, Progression, Recipe, Session, SetRow } from './db'
 
 /** Czyste funkcje: formatowanie, sygnały jakości danych. Bez bazy, łatwe do testów. */
 
@@ -512,7 +512,8 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
   const simple = type === 'ladder' && !(item?.ladder ?? []).some((x) => parseRung(x)) && !!range && !!item?.sets
 
   if (!hist.length) {
-    return T(ladder[0], mode === 'assist' ? null : planKg, 'start', `pierwszy raz: ${rungTxt(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}`)
+    return T(ladder[0], mode === 'assist' ? null : planKg, 'start', `pierwszy raz: ${rungTxt(ladder[0])}${planKg != null ? ` · ${fmtNum(planKg)} kg z planu` : ''}`,
+      simple ? Array(item!.sets!).fill(range![0]) : undefined)
   }
   const last = hist[0]
   const kgOf = (s: SetRow[]) => (mode === 'assist' ? null : workingKg(s, cw))
@@ -611,10 +612,19 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
       const goal = ps.base.map((r) => Math.max(r, lo))
       return T(ladder[0], kg, 'hold', `${was} → najpierw dół przedziału: ${goal.join(', ')}`, goal)
     }
+    const add = Math.max(1, Math.round(pr?.repStep ?? 1))
+    const weakest = Math.min(...ps.base)
+    const plus = add === 1 ? '+1 powtórzenie' : `+${add} powtórzenia`
+    if (pr?.spread === 'all') {
+      // wszystkie serie naraz, od najsłabszej: 5,5,5 → 6,6,6; żadna seria nie spada poniżej tego, co zrobiła
+      const level = Math.min(weakest + add, hi)
+      const goal = ps.base.map((r) => Math.max(r, level))
+      return T(ladder[0], kg, 'hold', `${was} → ${plus} w każdej serii: ${goal.join(', ')}`, goal)
+    }
     const goal = [...ps.base]
-    const i = goal.indexOf(Math.min(...goal))          // najsłabsza seria, od pierwszej: 5,5,5 → 6,5,5 → 6,6,5
-    goal[i] += 1
-    return T(ladder[0], kg, 'hold', `${was} → +1 powtórzenie w serii ${i + 1}: ${goal.join(', ')}`, goal)
+    const i = goal.indexOf(weakest)          // najsłabsza seria, od pierwszej: 5,5,5 → 6,5,5 → 6,6,5
+    goal[i] = Math.min(goal[i] + add, hi)
+    return T(ladder[0], kg, 'hold', `${was} → ${plus} w serii ${i + 1}: ${goal.join(', ')}`, goal)
   }
 
   // ladder (PROG-001)
@@ -628,24 +638,51 @@ export function progressionTarget(mode: QuickMode | undefined, item: SlotPlan | 
 }
 
 /**
- * Podgląd prostej progresji w edytorze planu, liczony tym samym kodem co kratki na sali:
- * od dołu przedziału do pierwszego skoku ciężaru, np. ["4, 4, 4", "5, 4, 4", …, "+2,5 kg: 4, 4, 4"]. Pusto = brak prostej reguły.
+ * program/4: reguła planu dla pozycji bez własnej. Pozycja z własną regułą albo z rozpisanymi krokami (szczeblami)
+ * zostaje przy swojej; skok planu tylko tam, gdzie pozycja nie ma własnego.
  */
-export function progressionPreview(item: SlotPlan, counterweight = false, mode: QuickMode = 'weight'): string[] {
-  const r = repsRange(item.reps)
-  if (!r || !item.sets || (item.ladder ?? []).some((x) => parseRung(x)) || (item.progression && item.progression.type !== 'ladder')) return []
-  const plain: SlotPlan = { ...item, progression: null }
-  let reps: number[] = Array(item.sets).fill(r[0])
-  const out = [reps.join(', ')]
-  for (let i = 0; i < item.sets * (r[1] - r[0]) + 2; i++) {
-    const t = progressionTarget(mode, plain, reps.map((x) => ({ reps: x, kg: mode === 'weight' ? 100 : null })), { counterweight })
-    if (!t?.perSet) break
-    if (t.status === 'progress') { out.push(`${counterweight ? '−' : '+'}${fmtNum(item.stepKg)} kg: ${t.perSet.join(', ')}`); break }
-    if (t.status === 'top') { out.push(item.stepText ? `dalej: ${item.stepText}` : 'góra — bez skoku zostajesz'); break }
-    reps = t.perSet
-    out.push(reps.join(', '))
+export function withPlanRule<T extends Recipe>(r: T, def: PlanRuleDefault | null | undefined): T {
+  if (!def || r.progression || (r.ladder ?? []).some((x) => parseRung(x))) return r
+  return { ...r, progression: def.progression, stepKg: r.stepKg ?? def.stepKg ?? null }
+}
+
+export interface PreviewLine { label: string; text: string; jump?: boolean; end?: boolean }
+
+/**
+ * Podgląd dowolnej reguły w panelu progresji, liczony tym samym kodem co kratki na sali: kolejne treningi
+ * przy założeniu, że każdy wychodzi. Do pierwszego skoku ciężaru (liniowa: trzech), góra bez skoku kończy podgląd.
+ * Ciężar pokazany tylko, gdy plan go zna; inaczej skok jako „+2,5 kg”. Długi podgląd skrócony do początku i końca.
+ */
+export function rulePreview(item: SlotPlan, opts: { counterweight?: boolean; mode?: QuickMode } = {}): PreviewLine[] {
+  const mode = opts.mode ?? 'weight'
+  const cw = mode !== 'assist' && !!opts.counterweight
+  const real = loadKg(item.load)
+  const kgMode = mode === 'weight'
+  const plain: SlotPlan = kgMode ? { ...item, load: String(real ?? (cw ? 40 : 100)) } : item
+  const showKg = kgMode && real != null
+  const step = item.stepKg ?? null
+  const hist: SetRow[][] = []
+  let t = progressionTarget(mode, plain, null, { counterweight: cw })
+  if (!t) return []
+  const reps = (x: Target) => (x.perSet ? x.perSet.join(', ') : `${x.sets} × ${x.reps}`) + (x.rule === 'sum' && item.progression?.sumTarget ? ` (razem ${item.progression.sumTarget})` : '')
+  const out: PreviewLine[] = []
+  let jumps = 0
+  for (let n = 1; n <= 80; n++) {
+    if (t.status === 'top') {
+      out.push({ label: '', text: item.stepText ? `dalej: ${item.stepText}` : cw && (t.kg ?? 1) <= 0 ? 'bez odciążenia — czas na trudniejszy wariant' : 'góra — bez skoku zostajesz', end: true })
+      break
+    }
+    const jump = t.status === 'progress'
+    const kgTxt = showKg && t.kg != null ? ` × ${fmtNum(t.kg)} kg` : ''
+    out.push({ label: `T${n}`, text: jump && !showKg && step ? `${cw ? '−' : '+'}${fmtNum(step)} kg: ${reps(t)}` : reps(t) + kgTxt, jump })
+    if (jump && ++jumps >= (t.rule === 'linear' ? 3 : 1)) break
+    const sets: SetRow[] = (t.perSet ?? Array(t.sets).fill(t.reps)).map((r) => ({ reps: r, kg: kgMode ? t!.kg : null }))
+    hist.unshift(sets)
+    const next = progressionTarget(mode, plain, sets, { counterweight: cw, history: hist })
+    if (!next) break
+    t = next
   }
-  return out
+  return out.length > 8 ? [...out.slice(0, 4), { label: '…', text: '…' }, ...out.slice(-2)] : out
 }
 
 /**

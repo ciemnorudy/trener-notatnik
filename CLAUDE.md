@@ -19,7 +19,9 @@
 - `tools/*.json` to prywatne dane właściciela: nigdy do gita ani na publiczny hosting.
 
 ## Progresja
-- Reguła planu (`trener.program/3`) ma typ (`ladder` domyślny, `linear`, `sum`, `staged`, `none`), reakcję na porażkę i klucz historii.
+- Reguła pozycji (`trener.program/4`) ma typ (`ladder` domyślny, `linear`, `sum`, `staged`, `none`), reakcję na porażkę i klucz historii;
+  `ladder` bez szczebli: `repStep` i `spread`. Pozycja bez własnej reguły dziedziczy regułę planu (`Plan.defaultRule`, `logic.withPlanRule` w `data.slotFor`).
+  Edytor: panel progresji `src/pages/ProgressionSheet.tsx`, podgląd `logic.rulePreview`.
   Liczenie: `logic.progressionTarget`; cel dla wpisu: `data.targetFor` (historia `data.targetHistory`, recepta alternatywy `data.slotFor`).
 - Podstawa celu `data.targetBase` pomija wpisy z „Deload” i w trybie tekstowym. Przy `counterweight` postęp = mniej kg.
   Po przerwie dłuższej niż `BREAK_DAYS` (albo `break_days` z planu) cel nie rośnie (status `break`).

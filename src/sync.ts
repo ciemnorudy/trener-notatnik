@@ -1,6 +1,6 @@
 import { db, type Entry, type Exercise, type Plan, type Session } from './db'
 import {
-  fromContractDays, fromContractExerciseDoc, fromContractMeasurementDoc, fromContractPhaseDoc, fromContractSession, toContractExerciseDoc,
+  fromContractDays, fromContractDefault, fromContractExerciseDoc, fromContractMeasurementDoc, fromContractPhaseDoc, fromContractSession, toContractExerciseDoc,
   toContractMeasurementDoc, toContractPhaseDoc, toContractPrograms, toContractSession,
   type ContractExerciseDoc, type ContractMeasurementDoc, type ContractPhaseDoc, type ContractProgram, type ContractSession,
 } from './contract'
@@ -286,6 +286,7 @@ async function applyProgram(doc: ContractProgram) {
     supersededAt: null,
     reason: doc.note ?? undefined,
     description: doc.description ?? '',
+    defaultRule: fromContractDefault(doc),
     status: doc.status,
   }
   await db.transaction('rw', db.plans, async () => {
